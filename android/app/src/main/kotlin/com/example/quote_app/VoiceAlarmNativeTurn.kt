@@ -86,7 +86,6 @@ class VoiceAlarmNativeTurn {
 /** Recovery decisions are scoped to one alarm. Network loss and an empty recognition are distinct. */
 class VoiceAlarmNativeRecovery {
   enum class Failure { NETWORK, NO_MATCH, BUSY, LANGUAGE, PERMISSION, OTHER }
-  enum class Interference { MUSIC, REMINDER }
   data class Retry(val delayMs: Long, val replaceEngine: Boolean = false)
   var onDevice = false
     private set
@@ -98,22 +97,24 @@ class VoiceAlarmNativeRecovery {
   private var missedSpeech = 0
   private var trialEmptyResults = 0
   private var offlineVerified = false
-  private var interference: Interference? = null
   private var interferenceMisses = 0
   private var lastQuietRetryAt: Long? = null
+  private var retryAfterPlayback = false
+  val hasDeferredRetry: Boolean get() = retryAfterPlayback
 
-  fun canRetryQuietAfter(kind: Failure, overlap: VoiceAlarmConversationGate.PlaybackOverlap?, requested: Boolean): Boolean =
-    kind == Failure.NO_MATCH || (kind == Failure.NETWORK &&
-      (overlap == VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN ||
-        (requested && overlap == VoiceAlarmConversationGate.PlaybackOverlap.MUSIC)))
+  fun holdSilentRetry(spokenOutput: Boolean, quietTurn: Boolean, hasUserResult: Boolean): Boolean {
+    if (!spokenOutput || quietTurn || hasUserResult) return false
+    retryAfterPlayback = true
+    return true
+  }
 
-  fun retryInQuiet(output: Interference?, now: Long): Boolean {
-    interferenceMisses = when {
-      output == null -> 0
-      output != interference -> 1
-      else -> (interferenceMisses + 1).coerceAtMost(2)
-    }
-    interference = output
+  fun waitForPlaybackEnd(spokenOutput: Boolean): Boolean {
+    if (!spokenOutput) retryAfterPlayback = false
+    return retryAfterPlayback
+  }
+
+  fun retryInQuiet(musicInterference: Boolean, now: Long): Boolean {
+    interferenceMisses = if (musicInterference) (interferenceMisses + 1).coerceAtMost(2) else 0
     if (interferenceMisses < 2 || lastQuietRetryAt?.let { now - it < 25000L } == true) return false
     interferenceMisses = 0
     lastQuietRetryAt = now

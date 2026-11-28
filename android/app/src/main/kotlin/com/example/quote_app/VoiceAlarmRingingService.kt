@@ -54,6 +54,10 @@ class VoiceAlarmRingingService : Service() {
       else -> "quiet"
     }
     fun hasRecentVoiceOutput(): Boolean = voiceOutput || voiceOutputTailMs() > 0L
+    fun iflytekCaptureOutput(): String {
+      val output = outputKind()
+      return if (output == "quiet" && android.os.SystemClock.elapsedRealtime() - lastMusicChangeAt < 260L) "tail" else output
+    }
     fun voiceOutputTailMs(): Long = if (voiceOutput) 0L else
       (350L - (android.os.SystemClock.elapsedRealtime() - lastVoiceChangeAt)).coerceAtLeast(0L)
     private var service: VoiceAlarmRingingService? = null

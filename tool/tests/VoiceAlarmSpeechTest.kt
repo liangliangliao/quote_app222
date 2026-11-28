@@ -98,11 +98,12 @@ fun main() {
             final: Boolean = true, reliable: Boolean = true, armed: Boolean = false, passive: Boolean = !armed,
             local: Boolean = false, overlapConfirmed: Boolean = false, stableDraft: Boolean = false,
             nearEndSpeech: Boolean = false, spokenPlayback: Boolean = false,
-            playbackOverlap: VoiceAlarmConversationGate.PlaybackOverlap? = null, recentPlayback: List<String> = emptyList()) =
+            playbackOverlap: VoiceAlarmConversationGate.PlaybackOverlap? = null, recentPlayback: List<String> = emptyList(),
+            allowSpokenDirect: Boolean = true) =
     VoiceAlarmConversationGate.decide(text, sources, mixed, final, reliable, armed, localCommand = local,
       passive = passive, overlapConfirmed = overlapConfirmed, stableDraft = stableDraft,
       nearEndSpeech = nearEndSpeech, spokenPlayback = spokenPlayback, playbackOverlap = playbackOverlap,
-      recentPlayback = recentPlayback)
+      recentPlayback = recentPlayback, allowSpokenDirect = allowSpokenDirect)
 
   scenario("assistant date replies with multiple transcription errors are echo even in an armed follow-up") {
     val answer = "美国主要时区现在都是星期六。当地日期是2026年11月28日。"
@@ -159,6 +160,10 @@ fun main() {
     check(!capture.confirmedWake("闹钟助手，接下来看看安排。", 800, spokenWake))
     check(route("闹钟助手", spokenWake.active, mixed = true, spokenPlayback = true, nearEndSpeech = true).route == echo)
     check(route("闹钟助手", recentPlayback = spokenWake.active, armed = true).route == echo)
+    val standalone = VoiceAlarmCapture(3, true, "voice", 9)
+    check(standalone.confirmedWake("闹钟助手", 800, current))
+    check(VoiceAlarmConversationGate.playbackWake("闹钟助手。", sources, nearEnd = false))
+    check(!VoiceAlarmConversationGate.playbackWake("闹钟助手。", spokenWake.active, nearEnd = true))
   }
 
   scenario("both reported system questions go straight to chat over music without RMS or manual confirmation") {
@@ -193,6 +198,8 @@ fun main() {
     check(atEnd.playbackOverlap == VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN)
     check(route(question, atEnd.sources, atEnd.mixed, spokenPlayback = atEnd.spokenPlayback,
       playbackOverlap = atEnd.playbackOverlap).let { it.route == send && it.text == question })
+    check(route(question, atEnd.sources, atEnd.mixed, spokenPlayback = atEnd.spokenPlayback,
+      playbackOverlap = atEnd.playbackOverlap, allowSpokenDirect = false).route == relisten)
     check(route(question, mixed = true, spokenPlayback = true, playbackOverlap = atEnd.playbackOverlap).route == ignore)
     check(route("愿你平静专注充满力量", reminder, mixed = true, spokenPlayback = true,
       playbackOverlap = atEnd.playbackOverlap).route == echo)

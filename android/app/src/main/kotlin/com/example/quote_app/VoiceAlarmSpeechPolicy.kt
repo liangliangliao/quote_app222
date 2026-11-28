@@ -244,6 +244,12 @@ object VoiceAlarmConversationGate {
     return wakeWords.firstOrNull { word -> word in normalized && playback.none { word in it } }
   }
 
+  fun playbackWake(text: String, sources: List<String>, nearEnd: Boolean): Boolean {
+    val wake = unspokenWake(text, sources) ?: return false
+    return (nearEnd || VoiceAlarmSpeechPolicy.normalized(text) == wake) &&
+      !VoiceAlarmSpeechPolicy.isEcho(text, sources, true)
+  }
+
   private fun isDirectQuestion(text: String): Boolean {
     val normalized = VoiceAlarmSpeechPolicy.normalized(text)
     if (normalized.length < 3) return false
@@ -292,14 +298,14 @@ object VoiceAlarmConversationGate {
   fun decide(raw: String, sources: List<String>, mixed: Boolean, final: Boolean, reliable: Boolean,
              armed: Boolean, localCommand: Boolean, passive: Boolean, overlapConfirmed: Boolean = false,
              stableDraft: Boolean = false, nearEndSpeech: Boolean = false, spokenPlayback: Boolean = false,
-             playbackOverlap: PlaybackOverlap? = null, recentPlayback: List<String> = emptyList()): Decision {
+             playbackOverlap: PlaybackOverlap? = null, recentPlayback: List<String> = emptyList(),
+             allowSpokenDirect: Boolean = true): Decision {
     val text = raw.trim()
     val prefix = address.find(text)
     val question = prefix?.let { text.substring(it.range.last + 1).trim() }
     val normalized = VoiceAlarmSpeechPolicy.normalized(text)
     val echoSources = if (recentPlayback.isEmpty()) sources else (sources + recentPlayback).distinct()
-    val embeddedWake = final && reliable && spokenPlayback && (nearEndSpeech || overlapConfirmed) &&
-      unspokenWake(text, echoSources) != null
+    val embeddedWake = final && reliable && spokenPlayback && playbackWake(text, echoSources, nearEndSpeech || overlapConfirmed)
     val opensMic = question?.isEmpty() == true || normalized in interruptPhrases
     val directed = armed || question != null || looksDirected(text) || localCommand || opensMic
     val matchesRequest = question?.isNotEmpty() == true || looksDirected(text)
@@ -311,7 +317,7 @@ object VoiceAlarmConversationGate {
     val explicitAlarmStop = musicOnly && reliable && localCommand && VoiceAlarmCommands.isExplicitAlarmStop(text)
     val completeRequestDuringPlayback = reliable && !opensMic && !localCommand && specificRequest(text) && when (playbackOverlap) {
       PlaybackOverlap.MUSIC -> musicOnly
-      PlaybackOverlap.SPOKEN -> distinctDirectedSpeech
+      PlaybackOverlap.SPOKEN -> allowSpokenDirect && distinctDirectedSpeech
       null -> false
     }
     val route = when {
@@ -349,7 +355,8 @@ data class VoiceAlarmFrameStamp(val windowId: Long, val outputEpoch: Long, val o
 class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
                         initialOutput: String = if (initiallyMixed) "active" else "quiet", val windowId: Long = 0L,
                         private val initialSpokenEpoch: Long? = null, startedDuringSpokenOutput: Boolean = false,
-                        private val acceptedFramesOnly: Boolean = false) {
+                        private val acceptedFramesOnly: Boolean = false,
+                        private val minQuietSpeechMs: Long = 60L) {
   private val sources = linkedSetOf<String>()
   private val recentSources = linkedSetOf<String>()
   private var beforePlayback = VoiceAlarmPlaybackReference.Snapshot()
@@ -396,6 +403,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   private var pendingWake: String? = null
   private var wakeSeenAt = 0L
   private var quietVoiceMs = 0L
+  private var quietGapMs = 0L
   private var quietSpeech = false
   private var lastQuietLevelAt: Long? = null
   private val nearEndWindow = VoiceAlarmSpeechPolicy.StartWindow()
@@ -403,6 +411,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   private var playbackFrames = 0
   private var lastPlaybackKind = ""
   private var nearEndSpeech = false
+  private var nearEndHangoverMs = 0L
   var frameOutput = initialOutput
     private set
 
@@ -419,7 +428,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       wakeSeenAt = now
     }
     val standalone = VoiceAlarmSpeechPolicy.normalized(text) == wake
-    return (standalone && nearEndSpeech) || now - wakeSeenAt >= 180L
+    return standalone || now - wakeSeenAt >= 180L
   }
 
   // A stable, directed partial may pause spoken playback while the same turn keeps recording.
@@ -486,20 +495,28 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   @Synchronized fun notePcmVoice(voice: Boolean, bytes: Int, rms: Int = 0, peak: Int = 0) {
     if (sealed) return
     if (!acceptedFramesOnly && voice && frameSpokenOutput) spokenPlayback = true
-    recordQuietVoice(voice && frameOutput == "quiet", bytes.toLong() / VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS)
-    if (nearEndSpeech) return
+    val quiet = frameOutput == "quiet" && !frameSpokenOutput
+    recordQuietVoice(quiet && voice, if (quiet) bytes.toLong() / VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS else 0L)
     if (frameOutput != lastPlaybackKind) {
       playbackFrames = 0
       playbackFloor = 160.0
       nearEndWindow.reset()
+      nearEndHangoverMs = 0
       lastPlaybackKind = frameOutput
     }
     if (frameOutput != "voice" && frameOutput != "music") return
+    val duringVoice = frameOutput == "voice"
     val strong = playbackFrames >= 8 && voice &&
-      rms >= maxOf(700.0, playbackFloor * 2.6) && peak >= maxOf(2200.0, playbackFloor * 6.0)
+      rms >= maxOf(if (duringVoice) 520.0 else 700.0, playbackFloor * if (duringVoice) 2.2 else 2.6) &&
+      peak >= maxOf(if (duringVoice) 1600.0 else 2200.0, playbackFloor * if (duringVoice) 4.8 else 6.0)
     if (!strong) playbackFloor = playbackFloor * 0.94 + rms * 0.06
     playbackFrames++
-    nearEndSpeech = nearEndWindow.accept(strong)
+    if (nearEndWindow.accept(strong)) {
+      nearEndSpeech = true
+      nearEndHangoverMs = 650L
+    } else {
+      nearEndHangoverMs = (nearEndHangoverMs - bytes / VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS).coerceAtLeast(0L)
+    }
   }
   @Synchronized fun noteNativeLevel(voice: Boolean, output: String, now: Long) {
     if (sealed) return
@@ -511,8 +528,14 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   }
   private fun recordQuietVoice(voice: Boolean, durationMs: Long) {
     if (quietSpeech) return
-    quietVoiceMs = if (voice) quietVoiceMs + durationMs else 0
-    quietSpeech = quietVoiceMs >= 60L
+    if (voice) {
+      quietVoiceMs += durationMs
+      quietGapMs = 0L
+    } else {
+      quietGapMs += durationMs
+      if (minQuietSpeechMs == 60L || durationMs == 0L || quietGapMs > 60L) quietVoiceMs = 0L
+    }
+    quietSpeech = quietVoiceMs >= minQuietSpeechMs
   }
   @Synchronized fun note(texts: List<String>) { if (!sealed) sources.addAll(texts.filter { it.isNotBlank() }) }
   @Synchronized fun notePlayback(snapshot: VoiceAlarmPlaybackReference.Snapshot) {
@@ -524,8 +547,9 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     val references = (sources + recentSources + current.active + current.recent).distinct()
     return VoiceAlarmSpeechPolicy.isEcho(text, references, references.isNotEmpty(), partial = true)
   }
-  @Synchronized fun hasUnmaskedAudio() = quietSpeech || (!spokenPlayback && !mixed && sources.isEmpty())
+  @Synchronized fun hasQuietSpeech() = quietSpeech
   @Synchronized fun hasNearEndSpeech() = nearEndSpeech
+  @Synchronized fun hasRecentNearEndSpeech() = nearEndHangoverMs > 0L
   @Synchronized fun finish(epoch: Long, audible: Boolean, output: String = if (audible) "active" else "quiet",
                            spokenEpoch: Long? = null, recentSpokenOutput: Boolean = false): Evidence {
     if (!sealed) {

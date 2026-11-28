@@ -8,16 +8,11 @@ import java.io.IOException
 /** One quiet retry per alarm separates input/playback trouble from normal idle speech recognition. */
 internal class VoiceAlarmIflytekInputRecovery {
   enum class Action { QUIET_RETRY, REOPEN_QUIET_INPUT }
-  private var emptyPlaybackTurns = 0
   var useRawMic = false
     private set
 
-  fun recognizedSpeech() { emptyPlaybackTurns = 0 }
-
-  fun observe(emptyWithPlayback: Boolean, digitalSilence: Boolean, alreadyQuiet: Boolean): Action? {
-    if (useRawMic) return null
-    emptyPlaybackTurns = if (emptyWithPlayback) emptyPlaybackTurns + 1 else 0
-    if (!digitalSilence && emptyPlaybackTurns < 2) return null
+  fun observe(digitalSilence: Boolean, alreadyQuiet: Boolean): Action? {
+    if (useRawMic || !digitalSilence) return null
     useRawMic = true
     return if (alreadyQuiet) Action.REOPEN_QUIET_INPUT else Action.QUIET_RETRY
   }
@@ -32,28 +27,55 @@ internal class VoiceAlarmIflytekInputRecovery {
 internal class VoiceAlarmIflytekAudio : ByteArrayOutputStream() {
   data class Packet(val status: Int, val pcm: ByteArray)
 
-  private val spokenLeadIn = ArrayDeque<ByteArray>()
+  private val leadIn = ArrayDeque<ByteArray>()
   private var leadInBytes = 0
+  private var leadInOutput = ""
+  private val quietOnset = VoiceAlarmSpeechPolicy.StartWindow()
+  private var spokenOnsetFrames = 0
 
-  /** Stream music/quiet frames immediately; retain spoken lead-in only for a local speech onset. */
-  fun appendCapture(pcm: ByteArray, spokenOutput: Boolean, allowSpoken: Boolean): Boolean {
-    if (spokenOutput && !allowSpoken) {
-      spokenLeadIn.addLast(pcm)
-      leadInBytes += pcm.size
-      while (leadInBytes > 38400) leadInBytes -= spokenLeadIn.removeFirst().size
-      return false
+  /** Keep first syllables locally. Do not run the provider on unqualified standby audio. */
+  fun startOnVoice(pcm: ByteArray, output: String, voice: Boolean, nearEnd: Boolean): Boolean {
+    if (output != leadInOutput) {
+      leadIn.clear()
+      leadInBytes = 0
+      quietOnset.reset()
+      spokenOnsetFrames = 0
+      leadInOutput = output
     }
-    if (spokenOutput) for (frame in spokenLeadIn) write(frame)
-    spokenLeadIn.clear()
+    if (output == "tail") return false
+    leadIn.addLast(pcm)
+    leadInBytes += pcm.size
+    val leadInLimit = (if (output == "music") 240 else 480) * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
+    while (leadInBytes > leadInLimit) leadInBytes -= leadIn.removeFirst().size
+    val start = when (output) {
+      "music" -> voice && nearEnd
+      "voice" -> {
+        spokenOnsetFrames = if (voice) spokenOnsetFrames + 1 else 0
+        spokenOnsetFrames >= 2
+      }
+      else -> quietOnset.accept(voice)
+    }
+    if (!start) return false
+    for (frame in leadIn) write(frame)
+    leadIn.clear()
     leadInBytes = 0
-    write(pcm)
     return true
   }
 
   fun nextSendAt(previousDue: Long, sentBytes: Int, now: Long): Long {
-    // Make up a small backlog from connecting/finalizing without sending a burst.
-    val interval = if (size() - sentBytes >= 12800) 30L else 40L
-    return maxOf((previousDue.takeIf { it > 0L } ?: now) + interval, now + 20L)
+    // At normal cadence a packet is 40 ms. Drain the retained lead-in without
+    // slipping another 20 ms each time a recorder callback arrives late.
+    val interval = if (size() - sentBytes >= 5120) 20L else 40L
+    return maxOf((previousDue.takeIf { it > 0L } ?: now) + interval, now + 1L)
+  }
+
+  companion object {
+    fun allowsTranscript(evidence: VoiceAlarmCapture.Evidence): Boolean =
+      evidence.spokenPlayback || evidence.quietSpeech
+
+    fun shouldReportIncomplete(evidence: VoiceAlarmCapture.Evidence, draft: String): Boolean =
+      evidence.quietSpeech && !evidence.spokenPlayback &&
+        (!evidence.hasPlaybackOverlap || (draft.isNotBlank() && !evidence.isPlaybackEcho(draft)))
   }
 
   fun packet(offset: Int, finishing: Boolean): Packet? {

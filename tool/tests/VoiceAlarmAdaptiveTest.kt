@@ -137,37 +137,54 @@ fun main() {
     check(recording.packet(3200, finishing = true) == null)
     check(recording.toByteArray().size == 3200)
   }
-  scenario("iFlytek streams music-only PCM without a local onset and finalizes the idle interval") {
+  scenario("iFlytek waits for local onset and keeps only a bounded music lead-in") {
     val audio = VoiceAlarmIflytekAudio()
-    val capture = VoiceAlarmCapture(0L, false, windowId = 1L, acceptedFramesOnly = true)
-    val voice = VoiceAlarmFrameStamp(1L, 1L, "voice")
-    capture.noteFrame(voice, voice)
-    check(!audio.appendCapture(ByteArray(640) { 1 }, spokenOutput = true, allowSpoken = false))
+    repeat(465) {
+      check(!audio.startOnVoice(ByteArray(640) { 1 }, "music", voice = true, nearEnd = false))
+    }
+    check(audio.size() == 0)
+    check(audio.packet(0, finishing = true) == null)
+    check(audio.startOnVoice(ByteArray(640) { 2 }, "music", voice = true, nearEnd = true))
+    check(audio.size() == 7680 && audio.toByteArray().last() == 2.toByte())
+
+    val capture = VoiceAlarmCapture(0L, false, windowId = 1L, acceptedFramesOnly = true, minQuietSpeechMs = 160L)
     val music = VoiceAlarmFrameStamp(1L, 2L, "music")
     capture.noteFrame(music, music)
-    repeat(4) {
-      check(audio.appendCapture(ByteArray(640) { 2 }, spokenOutput = false, allowSpoken = false))
-      capture.noteAcceptedFrame()
+    capture.noteAcceptedFrame()
+    val tail = VoiceAlarmFrameStamp(1L, 3L, "tail")
+    repeat(16) {
+      capture.noteFrame(tail, tail)
+      capture.notePcmVoice(true, 640)
     }
-    val evidence = capture.finish(3L, true, "voice")
-    check(evidence.mixCause == "frame_music" && !evidence.spokenPlayback && evidence.sources.isEmpty())
-    val first = audio.packet(0, finishing = false)!!
-    check(first.status == 0 && first.pcm.all { it == 2.toByte() })
-    val last = audio.packet(first.pcm.size, finishing = true)!!
-    check(last.status == 2 && last.pcm.size == 1280)
-
-    val result = VoiceAlarmConversationGate.decide("今天有没有大的新闻发生啊", evidence.sources, evidence.mixed,
-      final = true, reliable = true, armed = false, localCommand = false, passive = true,
-      spokenPlayback = evidence.spokenPlayback, playbackOverlap = evidence.playbackOverlap)
-    check(result.route == VoiceAlarmConversationGate.Route.SEND)
+    val quiet = VoiceAlarmFrameStamp(1L, 3L, "quiet")
+    val noise = VoiceAlarmCapture(2L, true, "music", minQuietSpeechMs = 160L)
+    noise.noteFrame(quiet, quiet)
+    repeat(3) { noise.notePcmVoice(true, 640) }
+    check(!VoiceAlarmIflytekAudio.allowsTranscript(noise.finish(3L, false)))
+    capture.noteFrame(quiet, quiet)
+    repeat(4) { capture.notePcmVoice(true, 640) }
+    repeat(2) { capture.notePcmVoice(false, 640) }
+    repeat(4) { capture.notePcmVoice(true, 640) }
+    val evidence = capture.finish(3L, false)
+    check(VoiceAlarmIflytekAudio.allowsTranscript(evidence))
+    check(!VoiceAlarmIflytekAudio.shouldReportIncomplete(evidence, ""))
+    check(VoiceAlarmIflytekAudio.shouldReportIncomplete(evidence, "我想问今天天气"))
+  }
+  scenario("soft speech onset in quiet keeps first syllables while the network opens") {
+    val audio = VoiceAlarmIflytekAudio()
+    repeat(6) { check(!audio.startOnVoice(ByteArray(640), "tail", voice = true, nearEnd = true)) }
+    repeat(5) { check(!audio.startOnVoice(ByteArray(640) { 1 }, "quiet", voice = true, nearEnd = false)) }
+    check(audio.startOnVoice(ByteArray(640) { 2 }, "quiet", voice = true, nearEnd = false))
+    check(audio.size() == 3840 && audio.toByteArray().first() == 1.toByte())
+    check(audio.nextSendAt(100L, 1200, 126L) == 140L)
   }
   scenario("nearby speech during a spoken prompt retains onset audio and keeps its echo provenance") {
     val audio = VoiceAlarmIflytekAudio()
     val capture = VoiceAlarmCapture(0L, false, windowId = 1L, acceptedFramesOnly = true)
     val voice = VoiceAlarmFrameStamp(1L, 1L, "voice")
     capture.noteFrame(voice, voice)
-    check(!audio.appendCapture(ByteArray(640) { 5 }, spokenOutput = true, allowSpoken = false))
-    check(audio.appendCapture(ByteArray(640) { 6 }, spokenOutput = true, allowSpoken = true))
+    check(!audio.startOnVoice(ByteArray(640) { 5 }, "voice", voice = true, nearEnd = false))
+    check(audio.startOnVoice(ByteArray(640) { 6 }, "voice", voice = true, nearEnd = false))
     val prompt = listOf("早上好，新的一天开始了。")
     capture.noteAcceptedFrame(prompt)
     val evidence = capture.finish(2L, false)
@@ -186,31 +203,29 @@ fun main() {
     check(stream.outcome(false, 3200, 3200, null) == "missing_final")
     check(stream.outcome(false, 0, 0, "open_failed", speechExpected = false) == "open_failed")
   }
-  scenario("successive music-only empty iFlytek turns get one quiet raw microphone retry") {
+  scenario("idle frames with a real signal never restart the iFlytek microphone") {
     val recovery = VoiceAlarmIflytekInputRecovery()
-    check(recovery.observe(emptyWithPlayback = true, digitalSilence = false, alreadyQuiet = false) == null)
-    recovery.recognizedSpeech()
-    check(recovery.observe(emptyWithPlayback = true, digitalSilence = false, alreadyQuiet = false) == null)
-    check(recovery.observe(emptyWithPlayback = true, digitalSilence = false, alreadyQuiet = false) ==
+    repeat(5) { check(recovery.observe(digitalSilence = false, alreadyQuiet = false) == null) }
+    check(recovery.observe(digitalSilence = true, alreadyQuiet = false) ==
       VoiceAlarmIflytekInputRecovery.Action.QUIET_RETRY)
     check(recovery.useRawMic)
-    repeat(5) { check(recovery.observe(emptyWithPlayback = true, digitalSilence = true, alreadyQuiet = false) == null) }
+    repeat(5) { check(recovery.observe(digitalSilence = true, alreadyQuiet = false) == null) }
   }
   scenario("PCM frames effectively at zero can reopen an already-quiet microphone without rearming the alarm") {
     val recovery = VoiceAlarmIflytekInputRecovery()
     check(!VoiceAlarmIflytekInputRecovery.hasDigitalSilence(38399L, 0))
     check(!VoiceAlarmIflytekInputRecovery.hasDigitalSilence(38400L, 3))
     check(VoiceAlarmIflytekInputRecovery.hasDigitalSilence(38400L, 2))
-    check(recovery.observe(emptyWithPlayback = false, digitalSilence = true, alreadyQuiet = true) ==
+    check(recovery.observe(digitalSilence = true, alreadyQuiet = true) ==
       VoiceAlarmIflytekInputRecovery.Action.REOPEN_QUIET_INPUT)
     check(recovery.useRawMic)
   }
   scenario("iFlytek keeps regular packet timing and catches up a queued microphone without a burst") {
     val audio = VoiceAlarmIflytekAudio()
     audio.write(ByteArray(167040))
-    check(audio.nextSendAt(0L, 92160, 100L) == 130L)
-    check(audio.nextSendAt(130L, 93440, 142L) == 162L)
-    check(audio.nextSendAt(162L, 160000, 166L) == 202L)
+    check(audio.nextSendAt(0L, 92160, 100L) == 120L)
+    check(audio.nextSendAt(120L, 93440, 142L) == 143L)
+    check(audio.nextSendAt(143L, 163000, 166L) == 183L)
   }
   scenario("a second cloud failure switches the microphone to system recognition for this alarm") {
     val recovery = VoiceAlarmCloudRecovery()
@@ -289,17 +304,13 @@ fun main() {
     check(policy.failed(network, false)!!.delayMs == 400L)
     check(policy.failed(VoiceAlarmNativeRecovery.Failure.PERMISSION, true) == null)
   }
-  scenario("alternating native timeout and no-match during music can open a quiet follow-up") {
+  scenario("an idle native recognizer cannot interrupt playback to retry") {
     val policy = VoiceAlarmNativeRecovery()
-    val network = VoiceAlarmNativeRecovery.Failure.NETWORK
-    val miss = VoiceAlarmNativeRecovery.Failure.NO_MATCH
-    val music = VoiceAlarmConversationGate.PlaybackOverlap.MUSIC
-    check(!policy.canRetryQuietAfter(network, music, requested = false))
-    check(!policy.canRetryQuietAfter(network, null, requested = true))
-    check(policy.canRetryQuietAfter(network, music, requested = true))
-    check(policy.canRetryQuietAfter(miss, music, requested = true))
-    check(!policy.retryInQuiet(VoiceAlarmNativeRecovery.Interference.MUSIC, 5000L))
-    check(policy.retryInQuiet(VoiceAlarmNativeRecovery.Interference.MUSIC, 10000L))
+    repeat(4) { check(!policy.retryInQuiet(false, 5000L + it * 4500L)) }
+    check(policy.holdSilentRetry(spokenOutput = true, quietTurn = false, hasUserResult = false))
+    check(policy.waitForPlaybackEnd(spokenOutput = true))
+    check(!policy.waitForPlaybackEnd(spokenOutput = false))
+    check(!policy.waitForPlaybackEnd(spokenOutput = true))
   }
   scenario("early vendor speechBegin cannot invent a human onset or hold the microphone for a minute") {
     val signal = VoiceAlarmNativeSignal()
@@ -492,14 +503,13 @@ fun main() {
   }
   scenario("consecutive empty music turns open a bounded quiet retry without treating early begin as speech") {
     val policy = VoiceAlarmNativeRecovery()
-    val music = VoiceAlarmNativeRecovery.Interference.MUSIC
-    check(!policy.retryInQuiet(music, 5000L))
-    check(policy.retryInQuiet(music, 10000L))
-    check(!policy.retryInQuiet(null, 16000L))
-    check(!policy.retryInQuiet(music, 21000L))
-    check(!policy.retryInQuiet(music, 26000L))
-    check(policy.retryInQuiet(music, 35000L))
-    check(!policy.retryInQuiet(music, 65000L))
+    check(!policy.retryInQuiet(true, 5000L))
+    check(policy.retryInQuiet(true, 10000L))
+    check(!policy.retryInQuiet(false, 16000L))
+    check(!policy.retryInQuiet(true, 21000L))
+    check(!policy.retryInQuiet(true, 26000L))
+    check(policy.retryInQuiet(true, 35000L))
+    check(!policy.retryInQuiet(true, 65000L))
 
     val quiet = VoiceAlarmListenWindow(idleMs = 6000L, connectingMs = 5000L)
     quiet.open(10000L)
@@ -507,18 +517,13 @@ fun main() {
     quiet.ready(12000L)
     check(quiet.expiresAt == 18000L)
   }
-  scenario("a spoken echo following a reminder miss triggers a quiet turn without trusting the early begin") {
+  scenario("native playback retry does not interfere with a requested quiet turn or genuine user result") {
     val policy = VoiceAlarmNativeRecovery()
-    val music = VoiceAlarmNativeRecovery.Interference.MUSIC
-    val reminder = VoiceAlarmNativeRecovery.Interference.REMINDER
-    check(!policy.retryInQuiet(music, 5000L))
-    check(!policy.retryInQuiet(reminder, 9500L))
-    policy.success() // An echo shows that the engine returned text, but is unusable as user speech.
-    check(policy.retryInQuiet(reminder, 14000L))
-    check(!policy.retryInQuiet(reminder, 28000L))
-    check(!policy.retryInQuiet(null, 32000L))
-    check(!policy.retryInQuiet(reminder, 40000L))
-    check(policy.retryInQuiet(reminder, 44500L))
+    check(!policy.holdSilentRetry(spokenOutput = true, quietTurn = true, hasUserResult = false))
+    check(!policy.holdSilentRetry(spokenOutput = true, quietTurn = false, hasUserResult = true))
+    check(!policy.waitForPlaybackEnd(spokenOutput = true))
+    check(policy.holdSilentRetry(spokenOutput = true, quietTurn = false, hasUserResult = false))
+    check(policy.waitForPlaybackEnd(spokenOutput = true))
   }
   scenario("two empty quiet turns can recover a silent recognizer and return to default if offline remains empty") {
     val policy = VoiceAlarmNativeRecovery()
