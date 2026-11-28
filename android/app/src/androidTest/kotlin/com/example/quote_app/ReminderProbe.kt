@@ -17,6 +17,12 @@ class ReminderProbe : Instrumentation() {
         try {
             check(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") { "Disposable emulator only" }
             val phase = options.getString("phase", "kill")
+            if (phase == "voice_audio") {
+                verifyVoiceAlarmAudio(targetContext.applicationContext, context)
+                result.putString("stream", "REMINDER_PROBE_READY:$phase\n")
+                finish(-1, result)
+                return
+            }
             if (phase == "close_repeat") {
                 val ctx = targetContext.applicationContext
                 SQLiteDatabase.openDatabase(File(ctx.applicationInfo.dataDir,"app_flutter/quotes.db").absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use {

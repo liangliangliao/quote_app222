@@ -193,6 +193,16 @@ object VoiceAlarmSpeechPolicy {
   }
 }
 
+/** A restricted-grammar decoder may emit unknown words on either side of the wake. */
+object VoiceAlarmWakePhrase {
+  private val tokens = Regex("""(?:^|\s)闹钟\s+助手(?:\s|$)""")
+  fun containsTokens(raw: String) = tokens.containsMatchIn(raw)
+  fun absentFrom(reference: VoiceAlarmPlaybackReference.Snapshot) =
+    reference.active.isNotEmpty() && (reference.active + reference.recent).none {
+      "闹钟助手" in VoiceAlarmSpeechPolicy.normalized(it)
+    }
+}
+
 /** Keeps the text that was audible when the microphone sampled a frame. */
 class VoiceAlarmPlaybackReference {
   data class Snapshot(val active: List<String> = emptyList(), val recent: List<String> = emptyList())
@@ -314,7 +324,9 @@ object VoiceAlarmConversationGate {
     val usableDraft = stableDraft && !unverifiedOverlap && !localCommand && !opensMic && looksDirected(question ?: text)
     val distinctDirectedSpeech = playbackOverlap == PlaybackOverlap.SPOKEN && distinctFromSpoken(text, sources)
     val musicOnly = playbackOverlap == PlaybackOverlap.MUSIC && !spokenPlayback && sources.isEmpty()
-    val explicitAlarmStop = musicOnly && reliable && localCommand && VoiceAlarmCommands.isExplicitAlarmStop(text)
+    val spokenStop = playbackOverlap == PlaybackOverlap.SPOKEN && distinctDirectedSpeech &&
+      echoSources.none { "闹钟" in VoiceAlarmSpeechPolicy.normalized(it) }
+    val explicitAlarmStop = reliable && localCommand && VoiceAlarmCommands.isExplicitAlarmStop(text) && (musicOnly || spokenStop)
     val completeRequestDuringPlayback = reliable && !opensMic && !localCommand && specificRequest(text) && when (playbackOverlap) {
       PlaybackOverlap.MUSIC -> musicOnly
       PlaybackOverlap.SPOKEN -> allowSpokenDirect && distinctDirectedSpeech
@@ -324,8 +336,9 @@ object VoiceAlarmConversationGate {
       text.isEmpty() -> Route.DRAFT
       VoiceAlarmSpeechPolicy.isEcho(text, echoSources, echoSources.isNotEmpty(), partial = !final) -> Route.ECHO
       !final -> Route.DRAFT
-      embeddedWake -> return Decision(Route.OPEN_MIC, "")
       explicitAlarmStop -> Route.LOCAL
+      embeddedWake && !(question?.isNotBlank() == true && completeRequestDuringPlayback) ->
+        return Decision(Route.OPEN_MIC, "")
       // Only a complete, directed realtime final may cross the playback guard.
       completeRequestDuringPlayback -> Route.SEND
       spokenPlayback && !opensMic -> return if (localCommand || question != null ||
@@ -349,7 +362,8 @@ object VoiceAlarmConversationGate {
 
 data class VoiceAlarmFrameStamp(val windowId: Long, val outputEpoch: Long, val output: String,
                                 val spokenOutput: Boolean = output == "voice",
-                                val playback: VoiceAlarmPlaybackReference.Snapshot = VoiceAlarmPlaybackReference.Snapshot())
+                                val playback: VoiceAlarmPlaybackReference.Snapshot = VoiceAlarmPlaybackReference.Snapshot(),
+                                val spokenEpoch: Long = outputEpoch)
 
 /** Immutable at the microphone endpoint. Network delays cannot erase a playback overlap. */
 class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,

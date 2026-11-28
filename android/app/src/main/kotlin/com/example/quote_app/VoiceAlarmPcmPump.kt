@@ -9,6 +9,7 @@ class VoiceAlarmPcmPump(
   private val readSource: (ByteArray) -> Int,
   capacityFrames: Int = 750, // bounded 15 seconds, never silently overwrite a user's words
   private val stamp: (() -> VoiceAlarmFrameStamp)? = null,
+  private val observe: ((ByteArray, VoiceAlarmFrameStamp, VoiceAlarmFrameStamp) -> Unit)? = null,
 ) {
   companion object { const val NEXT_WINDOW = -2 }
   private data class Frame(val pcm: ByteArray, val before: VoiceAlarmFrameStamp?, val after: VoiceAlarmFrameStamp?)
@@ -26,7 +27,9 @@ class VoiceAlarmPcmPump(
         if (!active) break
         if (count < 0) throw IOException("麦克风读取失败（$count），请检查麦克风占用或权限")
         if (count == 0) { Thread.sleep(10); continue }
-        if (!frames.offer(Frame(if (count == frame.size) frame else frame.copyOf(count), before, after))) {
+        val pcm = if (count == frame.size) frame else frame.copyOf(count)
+        if (before != null && after != null) observe?.invoke(pcm, before, after)
+        if (!frames.offer(Frame(pcm, before, after))) {
           throw IOException("语音服务响应过慢，录音缓冲已满；请稍后重试刚才的话")
         }
       }

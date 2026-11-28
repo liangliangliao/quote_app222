@@ -206,7 +206,29 @@ fun main() {
     check(route("今天的天汽如何", listOf("今天的天气如何？"), mixed = true, spokenPlayback = true,
       playbackOverlap = atEnd.playbackOverlap).route in setOf(ignore, echo))
     check(route("关闭闹钟", reminder, mixed = true, spokenPlayback = true,
-      local = true, playbackOverlap = atEnd.playbackOverlap).route == relisten)
+      local = true, playbackOverlap = atEnd.playbackOverlap).route == VoiceAlarmConversationGate.Route.LOCAL)
+  }
+  scenario("spoken stop and addressed question keep their intent while quoted commands remain inert") {
+    val spoken = VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN
+    val reminder = listOf("先把双脚落地，站起来洗脸。")
+    val stop = route("闹钟助手，关闭闹钟", reminder, mixed = true, spokenPlayback = true,
+      nearEndSpeech = true, local = true, playbackOverlap = spoken)
+    check(stop.route == VoiceAlarmConversationGate.Route.LOCAL && stop.text == "关闭闹钟")
+    val ask = route("闹钟助手，明天会下雨吗", reminder, mixed = true, spokenPlayback = true,
+      nearEndSpeech = true, playbackOverlap = spoken)
+    check(ask.route == send && ask.text == "明天会下雨吗")
+    check(route("关闭闹钟", listOf("要再睡一会，可以说关闭闹钟"), true, spokenPlayback = true,
+      nearEndSpeech = true, local = true, playbackOverlap = spoken).route == echo)
+    check(route("关闭闹钟", emptyList(), true, spokenPlayback = true,
+      local = true, playbackOverlap = spoken).route == relisten)
+  }
+  scenario("offline wake grammar never converts partial command or quoted wake into a trigger") {
+    check(VoiceAlarmWakePhrase.containsTokens("[unk] 闹钟 助手 [unk]"))
+    for (text in listOf("闹钟", "助手", "闹钟 [unk] 助手", "关闭 闹钟")) check(!VoiceAlarmWakePhrase.containsTokens(text))
+    val clean = VoiceAlarmPlaybackReference.Snapshot(active = listOf("早上好"))
+    check(VoiceAlarmWakePhrase.absentFrom(clean))
+    check(!VoiceAlarmWakePhrase.absentFrom(clean.copy(active = listOf("请说闹钟助手"))))
+    check(!VoiceAlarmWakePhrase.absentFrom(clean.copy(recent = listOf("闹钟助手"))))
   }
   scenario("stable system words pause playback and retain the recognizer for the final sentence") {
     val reminder = listOf("早上好，先喝水，再活动一下。")

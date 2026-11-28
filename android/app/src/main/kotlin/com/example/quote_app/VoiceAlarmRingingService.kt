@@ -330,6 +330,7 @@ class VoiceAlarmRingingService : Service() {
   private var musicPlayer: MediaPlayer? = null
   private var alarmSignalPlaybackActive = false
   private var alarmTts: TextToSpeech? = null
+  private var retriedTtsInitialization = false
   private var alarmTtsReady = false
   private var alarmTtsSequence = 0L
   @Volatile private var alarmTtsPrefix = ""
@@ -911,7 +912,6 @@ class VoiceAlarmRingingService : Service() {
     val cleanText = text.trim().ifBlank { "语音闹钟时间到了" }
     currentVoiceText = cleanText
     reminderOfferedQuietWindow = false
-    logVoice("voice.tts.speak", "platform alarm TTS requested", mapOf("textLen" to cleanText.length, "volume" to volume))
     if (alarmTtsReady && alarmTts != null) {
       // Re-apply attributes on every utterance (not just at engine construction time) so a
       // headset plugged/unplugged since the engine was created is reflected on this replay.
@@ -933,19 +933,20 @@ class VoiceAlarmRingingService : Service() {
     alarmTts = TextToSpeech(this) { status ->
       replayHandler.post { onAlarmTtsInitialized(initToken, status) }
     }
-    if (historyReplay != null) replayHandler.postDelayed({
+    replayHandler.postDelayed({
       if (ttsInitGate.isCurrent(initToken) && !alarmTtsReady) failAlarmTtsInitialization()
     }, 12_000L)
   }
 
   private fun onAlarmTtsInitialized(token: Long, status: Int) {
     if (!ttsInitGate.isCurrent(token) || stopping || !alarmSignalPlaybackActive) return
-    if (status != TextToSpeech.SUCCESS) {
+    val language = if (status == TextToSpeech.SUCCESS) alarmTts?.selectAlarmChineseVoice() else null
+    if (language == null || language < TextToSpeech.LANG_AVAILABLE) {
       failAlarmTtsInitialization()
       return
     }
     alarmTtsReady = true
-    alarmTts?.selectAlarmChineseVoice()
+    retriedTtsInitialization = false
     alarmTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
       override fun onStart(utteranceId: String?) { replayHandler.post {
         if (utteranceId == voiceQueue.current?.id) notifyVoicePlaybackStart()
@@ -979,12 +980,19 @@ class VoiceAlarmRingingService : Service() {
   }
 
   private fun failAlarmTtsInitialization() {
+    val pending = pendingAlarmTts
     ttsInitGate.next()
     alarmTtsReady = false
     pendingAlarmTts = null
     try { alarmTts?.shutdown() } catch (_: Throwable) {}
     alarmTts = null
     notifyVoicePlaybackEnd()
+    if (pending != null && !retriedTtsInitialization && !stopping && !reminderPausedForListening) {
+      retriedTtsInitialization = true
+      speakAlarmTextOnce(pending.first, currentVoiceVolume)
+      return
+    }
+    if (pending != null) sendBroadcast(Intent(ACTION_VOICE_PLAYBACK_ERROR).setPackage(packageName))
     if (historyReplay?.current != null) {
       reportRoundStatus("语音引擎未就绪，稍后重试当前任务。")
       scheduleVoiceReplay(latestVoiceReplayPayload(JSONObject()))
@@ -1005,6 +1013,8 @@ class VoiceAlarmRingingService : Service() {
     voiceChunkWatchdog = Runnable { failAlarmChunk(item.id) }
     replayHandler.postDelayed(voiceChunkWatchdog!!, 15_000L + item.text.length * 800L)
     setSpeaking(VoiceAlarmMusicState.Speaker.REMINDER, this, true, currentVoiceText)
+    logVoice("voice.tts.speak", "submitting alarm chunk to platform TTS",
+      mapOf("textLen" to item.text.length, "volume" to currentVoiceVolume, "id" to item.id))
     val result = try { alarmTts?.speak(item.text, TextToSpeech.QUEUE_FLUSH, params, item.id) } catch (_: Throwable) { TextToSpeech.ERROR }
     if (result == null || result == TextToSpeech.ERROR) failAlarmChunk(item.id)
   }
@@ -1302,6 +1312,7 @@ class VoiceAlarmRingingService : Service() {
     alarmTts = null
     alarmTtsReady = false
     pendingAlarmTts = null
+    retriedTtsInitialization = false
     alarmTtsPrefix = ""
     alarmTtsLastId = ""
     musicPlayer = null

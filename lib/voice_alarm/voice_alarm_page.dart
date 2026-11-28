@@ -1359,7 +1359,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
                 const SizedBox(height: 8),
                 Text(
                   _sttProvider == 'native'
-                      ? '使用手机系统的实时中文识别。重新聆听时会暂时静音背景音乐。设备需要可用的中文系统识别。'
+                      ? '优先使用手机系统的中文识别。播报中系统识别退出、连续超时或系统服务不可用时，本次闹钟会使用内置离线中文识别。'
                       : _sttMode == 'batch'
                       ? '非实时模式采用自动待命的聊天输入框逻辑：无需手动开启录音，空闲时自动监听；确认你开始说话后才保存本轮 utterance，说完静音或手动发送后只上传这一条完整录音。'
                       : '实时模式会持续收音并边识别边显示候选文本；xAI 使用 WebSocket 流式 STT，讯飞支持动态修正，微软使用短句连续识别。',

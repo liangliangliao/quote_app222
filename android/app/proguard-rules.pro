@@ -73,3 +73,8 @@
     <init>(int, byte[]);
 }
 -keep class com.google.mediapipe.framework.ProtoUtil$SerializedMessage { *; }
+
+# Vosk binds its C entry points by name through JNA.
+-keep class org.vosk.LibVosk { *; }
+-keep class com.sun.jna.** { *; }
+-dontwarn java.awt.**

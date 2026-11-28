@@ -105,6 +105,7 @@ configurations.configureEach {
 }
 
 dependencies {
+    implementation "com.alphacephei:vosk-android:0.3.75"
     implementation "com.google.mediapipe:tasks-vision:0.10.32"
     implementation "com.baidu.lbsyun:BaiduMapSDK_Location:9.6.6.1"
     implementation "com.baidu.lbsyun:BaiduMapSDK_Search:7.6.6"

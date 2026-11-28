@@ -307,10 +307,11 @@ fun main() {
   scenario("an idle native recognizer cannot interrupt playback to retry") {
     val policy = VoiceAlarmNativeRecovery()
     repeat(4) { check(!policy.retryInQuiet(false, 5000L + it * 4500L)) }
-    check(policy.holdSilentRetry(spokenOutput = true, quietTurn = false, hasUserResult = false))
-    check(policy.waitForPlaybackEnd(spokenOutput = true))
-    check(!policy.waitForPlaybackEnd(spokenOutput = false))
-    check(!policy.waitForPlaybackEnd(spokenOutput = true))
+    val noMatch = VoiceAlarmNativeRecovery.Failure.NO_MATCH
+    check(policy.fallbackFor(noMatch, spoken = false, localEngineAvailable = false, expectedSpeech = false) == null)
+    val reason = policy.fallbackFor(noMatch, spoken = true, localEngineAvailable = false, expectedSpeech = false)
+    check(reason == VoiceAlarmNativeRecovery.LocalReason.PLAYBACK_EXIT && policy.useBundled(reason))
+    check(policy.localReason == reason)
   }
   scenario("early vendor speechBegin cannot invent a human onset or hold the microphone for a minute") {
     val signal = VoiceAlarmNativeSignal()
@@ -517,13 +518,24 @@ fun main() {
     quiet.ready(12000L)
     check(quiet.expiresAt == 18000L)
   }
-  scenario("native playback retry does not interfere with a requested quiet turn or genuine user result") {
+  scenario("system timeouts hand off without waiting for TTS and a failed local engine cannot loop") {
     val policy = VoiceAlarmNativeRecovery()
-    check(!policy.holdSilentRetry(spokenOutput = true, quietTurn = true, hasUserResult = false))
-    check(!policy.holdSilentRetry(spokenOutput = true, quietTurn = false, hasUserResult = true))
-    check(!policy.waitForPlaybackEnd(spokenOutput = true))
-    check(policy.holdSilentRetry(spokenOutput = true, quietTurn = false, hasUserResult = false))
-    check(policy.waitForPlaybackEnd(spokenOutput = true))
+    val network = VoiceAlarmNativeRecovery.Failure.NETWORK
+    check(policy.fallbackFor(network, false, false, false) == null)
+    policy.success()
+    check(policy.fallbackFor(network, false, false, false) == null)
+    check(policy.fallbackFor(network, false, false, false) == VoiceAlarmNativeRecovery.LocalReason.NETWORK)
+    check(policy.fallbackFor(VoiceAlarmNativeRecovery.Failure.PERMISSION, true, false, false) == null)
+    policy.bundledUnavailable()
+    check(!policy.useBundled(VoiceAlarmNativeRecovery.LocalReason.NETWORK) && policy.localReason == null)
+  }
+  scenario("three music-only vendor empty turns with no signal hand off without silencing the music") {
+    val policy = VoiceAlarmNativeRecovery()
+    val miss = VoiceAlarmNativeRecovery.Failure.NO_MATCH
+    repeat(2) { check(policy.fallbackFor(miss, false, false, false, unusableMusicTurn = true) == null) }
+    check(policy.fallbackFor(miss, false, false, false, unusableMusicTurn = true) == VoiceAlarmNativeRecovery.LocalReason.MISSED_SPEECH)
+    policy.success()
+    repeat(8) { check(policy.fallbackFor(miss, false, false, false) == null) }
   }
   scenario("two empty quiet turns can recover a silent recognizer and return to default if offline remains empty") {
     val policy = VoiceAlarmNativeRecovery()

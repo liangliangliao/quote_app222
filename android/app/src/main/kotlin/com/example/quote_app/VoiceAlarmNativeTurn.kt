@@ -99,18 +99,32 @@ class VoiceAlarmNativeRecovery {
   private var offlineVerified = false
   private var interferenceMisses = 0
   private var lastQuietRetryAt: Long? = null
-  private var retryAfterPlayback = false
-  val hasDeferredRetry: Boolean get() = retryAfterPlayback
+  enum class LocalReason { PLAYBACK_EXIT, SERVICE_UNAVAILABLE, NETWORK, MISSED_SPEECH }
+  var localReason: LocalReason? = null
+    private set
+  private var localFailed = false
+  private var networkErrorsSinceResult = 0
+  private var emptyMusicTurns = 0
 
-  fun holdSilentRetry(spokenOutput: Boolean, quietTurn: Boolean, hasUserResult: Boolean): Boolean {
-    if (!spokenOutput || quietTurn || hasUserResult) return false
-    retryAfterPlayback = true
+  fun useBundled(reason: LocalReason): Boolean {
+    if (localFailed) return false
+    localReason = reason
     return true
   }
+  fun bundledUnavailable() { localReason = null; localFailed = true }
 
-  fun waitForPlaybackEnd(spokenOutput: Boolean): Boolean {
-    if (!spokenOutput) retryAfterPlayback = false
-    return retryAfterPlayback
+  fun fallbackFor(failure: Failure, spoken: Boolean, localEngineAvailable: Boolean,
+                  expectedSpeech: Boolean, unusableMusicTurn: Boolean = false): LocalReason? {
+    emptyMusicTurns = if (unusableMusicTurn && failure == Failure.NO_MATCH) emptyMusicTurns + 1 else 0
+    if (failure == Failure.NETWORK) networkErrorsSinceResult++
+    return when {
+      failure == Failure.PERMISSION -> null
+      failure == Failure.LANGUAGE -> LocalReason.SERVICE_UNAVAILABLE
+      spoken && failure in setOf(Failure.NO_MATCH, Failure.NETWORK, Failure.BUSY, Failure.OTHER) -> LocalReason.PLAYBACK_EXIT
+      failure == Failure.NETWORK && networkErrorsSinceResult >= 2 && (!localEngineAvailable || triedOnDevice) -> LocalReason.NETWORK
+      failure == Failure.NO_MATCH && (emptyMusicTurns >= 3 || (expectedSpeech && missedSpeech >= 2)) -> LocalReason.MISSED_SPEECH
+      else -> null
+    }
   }
 
   fun retryInQuiet(musicInterference: Boolean, now: Long): Boolean {
@@ -123,6 +137,8 @@ class VoiceAlarmNativeRecovery {
 
   fun success() {
     networkFailures = 0
+    networkErrorsSinceResult = 0
+    emptyMusicTurns = 0
     missedSpeech = 0
     trialEmptyResults = 0
     offlineVerified = onDevice || preferOffline

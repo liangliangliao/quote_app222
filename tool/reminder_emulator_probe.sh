@@ -32,6 +32,7 @@ await_pair() {
   return 1
 }
 
+seed voice_audio
 seed kill
 adb shell input keyevent 223
 adb shell am kill "$task_package"

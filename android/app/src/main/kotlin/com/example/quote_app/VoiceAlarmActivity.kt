@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v62"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v63"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private fun logVoice(event: String, detail: String = "", data: Map<String, Any?> = emptyMap()) {
@@ -147,8 +147,7 @@ class VoiceAlarmActivity : Activity() {
     override fun run() {
       if (destroyed || closingAlarm) return
       if (nativeTurn.active) recoverStuckPlaybackStateIfNeeded()
-      else if (nativeRecovery.hasDeferredRetry && VoiceAlarmRingingService.outputKind() != "voice") listenAgain(0L)
-      if (cloudSttActive && !isCloudSttHealthy()) {
+      if (cloudSttActive && !usingBundled && !isCloudSttHealthy()) {
         cloudSttFailure(cloudSttSession, "worker_stopped")
         if (!cloudRecovery.useSystem) startVoiceAssistant()
       }
@@ -305,7 +304,6 @@ class VoiceAlarmActivity : Activity() {
           alarmPlaybackWatchdogRunnable?.let { speechHandler.removeCallbacks(it) }
           alarmPlaybackWatchdogRunnable = null
           markPostPlaybackHandoff()
-          resetIdleNativeCaptureAfterPlayback()
           if (intent?.getBooleanExtra("completed", false) == true && intent.getBooleanExtra("offerFollowUp", true) &&
               !requestedTurn && !speaking && !aiBusy && speechBuffer.isBlank()) {
             startRequestedTurn(ListenReason.AFTER_REMINDER)
@@ -794,10 +792,15 @@ class VoiceAlarmActivity : Activity() {
   @Volatile private var captureWindowId = 0L
   private fun nowUptime() = android.os.SystemClock.uptimeMillis()
   private fun micStatus(text: String) {
-    val status = if (cloudRecovery.useSystem) "系统识别 · $text" else text
+    val status = when {
+      usingBundled -> "本机离线识别 · $text"
+      cloudRecovery.useSystem -> "系统识别 · $text"
+      else -> text
+    }
     micStatusView?.text = if (micIssue.isEmpty()) status else "$status\n$micIssue"
   }
-  private fun pauseOnStableCue(text: String, capture: VoiceAlarmCapture?, iflytekRealtime: Boolean = false): Boolean {
+  private fun pauseOnStableCue(text: String, capture: VoiceAlarmCapture?, iflytekRealtime: Boolean = false,
+                               requireDistinct: Boolean = false): Boolean {
     if (capture == null || capture.windowId != captureWindowId || waitingForQuiet) return false
     val playback = VoiceAlarmRingingService.playbackTextSnapshot()
     if (capture.confirmedWake(text, nowUptime(), playback)) {
@@ -811,7 +814,7 @@ class VoiceAlarmActivity : Activity() {
     val sources = playback.active
     val system = capture === nativeCapture
     if (sources.isEmpty() || (!speaking && !alarmVoicePlaying && VoiceAlarmRingingService.liveVoiceText == null) ||
-        !capture.confirmedPause(text, nowUptime(), sources, requireDistinctSpeech = system || iflytekRealtime)) return false
+        !capture.confirmedPause(text, nowUptime(), sources, requireDistinctSpeech = system || iflytekRealtime || requireDistinct)) return false
     if (system && !nativeTurn.awaitingFinal) userSpeaking(true)
     logVoice("stt.bargeIn", "stable candidate pauses spoken playback and keeps the current capture", mapOf("pipeline" to batchChatPipelineVersion))
     interruptPlaybackForUserSpeech(text)
@@ -866,8 +869,9 @@ class VoiceAlarmActivity : Activity() {
         return
       }
       waitingForQuiet = false
-      micStatus(if (selectedSttProvider() == "native") "正在启动系统识别…" else "正在启动收音…")
-      startVoiceAssistant()
+      if (!usingBundled && iflytekTurns == null) micStatus("正在准备收音…")
+      if (cloudSttActive && sharedCaptureRecord != null && (usingBundled || iflytekTurns != null)) micReady()
+      else startVoiceAssistant()
     }
   }
 
@@ -899,8 +903,12 @@ class VoiceAlarmActivity : Activity() {
       captureWindowId = ++nextWindowId
       micStatus(if (reason == ListenReason.RETRY) "正在暂停播报并重新收音…" else "正在准备收音…")
       if (reason.interrupt) interruptPlaybackForUserSpeech("重新聆听")
-      stopNativeRecognizer()
-      stopCloudStt()
+      // These continuous readers consume NEXT_WINDOW and discard stale recognition callbacks.
+      // Keep their PCM pumps alive to catch speech immediately following the wake word.
+      if (!usingBundled && iflytekTurns == null) {
+        stopNativeRecognizer()
+        stopCloudStt()
+      }
       muteForQuietCapture(true)
       restoreStartupMusic.run()
       speechHandler.post(startQuietCapture)
@@ -976,10 +984,6 @@ class VoiceAlarmActivity : Activity() {
     return capture.finish(VoiceAlarmRingingService.outputEpoch, output != "quiet", output, spokenEpoch, recentVoice)
   }
 
-  private fun resetIdleNativeCaptureAfterPlayback() {
-    if (nativeTurn.active && !nativeTurn.awaitingFinal && !nativeTurn.hasSpeech) stopNativeRecognizer()
-  }
-
   private inner class CaptureMusic(private val session: Int, private val measureNearEnd: Boolean = false) {
     private var active = false
     private var speechWindow: Long? = null
@@ -1016,6 +1020,8 @@ class VoiceAlarmActivity : Activity() {
   }
 
   private var nativeRecovery = VoiceAlarmNativeRecovery()
+  private val usingBundled get() = nativeRecovery.localReason != null
+  private var localWake: VoiceAlarmWakeDetector? = null
   private var nativeRetryAt = 0L
   private var nativeSignal = VoiceAlarmNativeSignal()
   private var nativeStartedAt = 0L
@@ -1077,12 +1083,8 @@ class VoiceAlarmActivity : Activity() {
     val now = nowUptime()
     if (destroyed || closingAlarm) return false
     val output = VoiceAlarmRingingService.outputKind()
-    if (nativeRecovery.holdSilentRetry(output == "voice", quietNativeTurn, hasUserResult = !emptyTurn && !echo)) {
-      micStatus("播报中 · 播报结束后继续聆听")
-      logVoice("stt.native.retryAfterPlayback", "waiting for spoken playback before restarting recognition",
-        mapOf("echo" to echo, "pipeline" to batchChatPipelineVersion))
-      return true
-    }
+    if (output == "voice" && (emptyTurn || echo) &&
+        useBundledRecognition(VoiceAlarmNativeRecovery.LocalReason.PLAYBACK_EXIT)) return true
     val musicInterference = allowMusicRetry && requestedTurn && !quietNativeTurn && !aiBusy && speechBuffer.isBlank() &&
       !evidence.spokenPlayback && emptyTurn && output == "music" && !VoiceAlarmRingingService.isMusicIntroPending()
     if (!nativeRecovery.retryInQuiet(musicInterference, now)) return false
@@ -1313,6 +1315,7 @@ class VoiceAlarmActivity : Activity() {
       } else VoiceAudioEffects(null, null, null)
       try {
         record.startRecording()
+        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "microphone did not start" }
       } catch (t: Throwable) {
         logVoice("audioRecord.start.error", t.message ?: t.javaClass.simpleName, mapOf("source" to source, "playbackGuard" to playbackGuard))
         effects.release()
@@ -1322,12 +1325,25 @@ class VoiceAlarmActivity : Activity() {
       logVoice("audioRecord.start", "AudioRecord started", mapOf("source" to source, "playbackGuard" to playbackGuard,
         "minBuffer" to minBuffer, "iflytekRawMic" to iflytekRawMic, "aec" to (effects.aec?.enabled == true)))
       sharedCaptureRecord = record
+      val session = cloudSttSession
+      val detector = VoiceAlarmWakeDetector(applicationContext, onWake = { stamp ->
+        runOnUiThread {
+          if (!destroyed && !closingAlarm && !waitingForQuiet && session == cloudSttSession &&
+              stamp.windowId == captureWindowId && stamp.spokenEpoch == VoiceAlarmRingingService.spokenOutputEpoch &&
+              VoiceAlarmWakePhrase.absentFrom(VoiceAlarmRingingService.playbackTextSnapshot())) {
+            logVoice("stt.bargeIn.localWake", "offline wake phrase during playback", mapOf("window" to stamp.windowId))
+            startRequestedTurn()
+          }
+        }
+      }, onError = { error -> logVoice("stt.wake.unavailable", "local wake detector unavailable",
+        mapOf("error" to error.javaClass.simpleName)) })
+      localWake = detector
       sharedCapturePump = VoiceAlarmPcmPump({ bytes -> record.read(bytes, 0, bytes.size) }, stamp = {
         VoiceAlarmFrameStamp(captureWindowId, VoiceAlarmRingingService.outputEpoch,
           if (iflytekRawMic != null) VoiceAlarmRingingService.iflytekCaptureOutput() else VoiceAlarmRingingService.outputKind(),
           VoiceAlarmRingingService.hasRecentVoiceOutput(),
-          VoiceAlarmRingingService.playbackTextSnapshot())
-      })
+          VoiceAlarmRingingService.playbackTextSnapshot(), VoiceAlarmRingingService.spokenOutputEpoch)
+      }, observe = detector::offer)
       sharedCaptureEffects = effects
       sharedCaptureIsPlaybackGuard = playbackGuard
       sharedCaptureAudioSource = source
@@ -1344,6 +1360,7 @@ class VoiceAlarmActivity : Activity() {
   @Synchronized
   private fun releaseContinuousAudioRecord(expected: AudioRecord? = null) {
     if (expected != null && expected !== sharedCaptureRecord) return
+    localWake?.close(); localWake = null
     sharedCapturePump?.close()
     sharedCapturePump = null
     val hadRecord = sharedCaptureRecord != null
@@ -1390,6 +1407,10 @@ class VoiceAlarmActivity : Activity() {
         (selectedSttProvider in setOf("iflytek", "microsoft") && selectedSttMode() == "realtime")) {
       beginStartupListening()
     }
+    if (usingBundled) {
+      if (!cloudSttActive) startBundledRecognition()
+      return
+    }
     if (cloudCfg != null && selectedSttMode() == "batch") {
       stopNativeRecognizer()
       if (cloudSttActive && isCloudSttHealthy()) return
@@ -1428,6 +1449,7 @@ class VoiceAlarmActivity : Activity() {
         runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
       if (localAvailable) nativeRecovery.failed(VoiceAlarmNativeRecovery.Failure.NETWORK, true)
       if (!nativeRecovery.onDevice) {
+        if (useBundledRecognition(VoiceAlarmNativeRecovery.LocalReason.SERVICE_UNAVAILABLE)) return
         endRequestedTurn()
         micStatus("系统识别不可用")
         transcriptView?.text = "当前设备没有可用语音识别服务，可使用屏幕按钮。"
@@ -1436,6 +1458,7 @@ class VoiceAlarmActivity : Activity() {
     }
     val epoch = nativeRecognizerEpoch
     val engine = try { createSpeechRecognizerCompat() } catch (e: RuntimeException) {
+      if (useBundledRecognition(VoiceAlarmNativeRecovery.LocalReason.SERVICE_UNAVAILABLE)) return
       endRequestedTurn()
       logVoice("stt.native.create.error", "recognizer unavailable", mapOf("type" to e.javaClass.simpleName))
       transcriptView?.text = "系统语音识别服务暂不可用，可点重新聆听。"
@@ -1470,6 +1493,7 @@ class VoiceAlarmActivity : Activity() {
           listening = false; listeningStartedAt = 0L
           if (text.isNotBlank()) onSpeechChunk(text, finalChunk = true, evidence = evidence,
             reliable = finalText.isNotBlank(), stableDraft = stableDraft, system = true)
+          if (epoch != nativeRecognizerEpoch || destroyed || closingAlarm) return
           val echo = evidence.isPlaybackEcho(text)
           if (maybeRetryNativeWithoutPlayback(evidence, emptyTurn = false, echo = echo)) return
           listenAgain(80)
@@ -1526,6 +1550,14 @@ class VoiceAlarmActivity : Activity() {
               else -> Unit
             }
           }
+          val fallback = nativeRecovery.fallbackFor(kind, VoiceAlarmRingingService.outputKind() == "voice",
+            localAvailable, expectedSpeech || emptyQuietTurn,
+            unusableMusicTurn = nativeSignal.onlyEarlyBegin && retained.isBlank() && VoiceAlarmRingingService.outputKind() == "music")
+          if (retained.isNotBlank() && kind != VoiceAlarmNativeRecovery.Failure.PERMISSION) {
+            onSpeechChunk(retained, true, evidence, reliable = false, stableDraft = stableDraft, system = true)
+            if (epoch != nativeRecognizerEpoch || destroyed || closingAlarm) return
+          }
+          if (fallback != null && useBundledRecognition(fallback)) return
           if (retry == null) {
             endRequestedTurn()
             transcriptView?.text = if (kind == VoiceAlarmNativeRecovery.Failure.PERMISSION) "麦克风权限不可用，请授权后重试。"
@@ -1538,11 +1570,6 @@ class VoiceAlarmActivity : Activity() {
             "requested" to requestedTurn, "earlyBegin" to nativeSignal.earlyBegin, "rmsSamples" to nativeSignal.rmsCallbacks,
             "emptyQuietTurn" to emptyQuietTurn, "rebind" to retry.replaceEngine, "pipeline" to batchChatPipelineVersion,
             "peakDb" to nativeSignal.peakDb, "signalDetected" to nativeSignal.detected, "readyDelayMs" to (nativeReadyAt.takeIf { it > 0 }?.minus(nativeStartedAt))))
-          if (retained.isNotBlank()) {
-            onSpeechChunk(retained, finalChunk = true, evidence = evidence, reliable = false,
-              stableDraft = stableDraft, system = true)
-            if (epoch != nativeRecognizerEpoch || destroyed || closingAlarm) return
-          }
           val emptyTurn = retained.isBlank() && !expectedSpeech
           if (maybeRetryNativeWithoutPlayback(evidence, emptyTurn,
               allowMusicRetry = kind == VoiceAlarmNativeRecovery.Failure.NO_MATCH ||
@@ -1577,7 +1604,6 @@ class VoiceAlarmActivity : Activity() {
           // second session here used to cancel that result and lose the sentence.
           if (current()) {
             nativeTurn.notePlayback(currentVoiceSources())
-            nativeEvidence()
             userSpeaking(false)
             if (quietNativeTurn && nativeTurn.hasSpeech) muteForQuietCapture(false)
             nativeTurn.endSpeech()
@@ -1608,6 +1634,120 @@ class VoiceAlarmActivity : Activity() {
     checkDefaultChinese(engine, epoch)
     listenAgain(if (requestedTurn) 0 else 120)
   }
+
+  private fun useBundledRecognition(reason: VoiceAlarmNativeRecovery.LocalReason): Boolean {
+    if (!nativeRecovery.useBundled(reason)) return false
+    stopNativeRecognizer()
+    logVoice("stt.offline.handoff", "Android recognizer handed off microphone",
+      mapOf("reason" to reason.name, "pipeline" to batchChatPipelineVersion))
+    micIssue = ""
+    micStatus("正在准备离线收音…")
+    startBundledRecognition()
+    return true
+  }
+
+  private fun startBundledRecognition() {
+    if (destroyed || closingAlarm || cloudSttActive) return
+    cloudSttActive = true
+    val session = ++cloudSttSession
+    fun current() = !destroyed && cloudSttActive && cloudSttSession == session
+    fun failed(error: Throwable) = runOnUiThread {
+      if (!current()) return@runOnUiThread
+      logVoice("stt.offline.failed", "could not continue local recognition", mapOf("type" to error.javaClass.simpleName))
+      nativeRecovery.bundledUnavailable()
+      stopCloudStt()
+      micIssue = "离线收音暂不可用，已恢复系统识别。"
+      startVoiceAssistant()
+    }
+    cloudSttThread = Thread {
+      try {
+        // Start the mic before loading the decoder: the pump buffers the beginning of the turn.
+        val record = synchronized(this) {
+          if (!current()) return@Thread
+          obtainContinuousAudioRecord(playbackGuard = true)
+        } ?: throw java.io.IOException("microphone unavailable")
+        VoiceAlarmOfflineSpeech.decode(applicationContext) { decoder ->
+          val buffer = ByteArray(VoiceAlarmSpeechPolicy.FRAME_BYTES)
+          val mute = VoiceAlarmSpeechPolicy.CaptureMute()
+          var muting = false
+          fun capture() = VoiceAlarmCapture(0L, false, windowId = captureWindowId, acceptedFramesOnly = true)
+          var turn = capture()
+          var partialBytes = 0
+          var previousDraft = ""
+          var readyWindow = -1L
+          var speechRecognized = false
+          var nextMicCheck = 0L
+          var firstSilenced: Long? = null
+          while (current()) {
+            val count = readVoicePcm(record, buffer, turn)
+            if (count == VoiceAlarmPcmPump.NEXT_WINDOW || turn.windowId != captureWindowId) {
+              decoder.reset(); turn = capture(); partialBytes = 0; previousDraft = ""; speechRecognized = false
+              if (muting) { muting = false; cloudUserSpeaking(session, false) }
+              continue
+            }
+            if (count < 0) throw java.io.IOException("microphone stopped")
+            if (count == 0) continue
+            val now = nowUptime()
+            if (Build.VERSION.SDK_INT >= 29 && now >= nextMicCheck) {
+              nextMicCheck = now + 500L
+              if (record.activeRecordingConfiguration?.isClientSilenced == true) {
+                val since = firstSilenced ?: now.also { firstSilenced = it }
+                if (now - since >= 2000L) throw java.io.IOException("Android silenced the local recorder")
+              } else firstSilenced = null
+            }
+            if (firstSilenced != null) continue
+            if (readyWindow != turn.windowId) {
+              readyWindow = turn.windowId
+              logVoice("stt.offline.ready", "receiving microphone PCM locally", mapOf("window" to readyWindow))
+              cloudCaptureReady(session, turn)
+            }
+            val level = audioFrameLevel(buffer, count)
+            val voiced = containsSpeechEnergy(buffer, count, turn.frameOutput, level)
+            turn.notePcmVoice(voiced, count, level.rms, level.peak)
+            // Every byte below goes into the decoder, including low-level music and TTS tails.
+            turn.noteAcceptedFrame()
+            val shouldMute = mute.frame(nowUptime(), voiced && (turn.frameOutput == "quiet" || speechRecognized),
+              recognizedVoice = speechRecognized && turn.frameOutput == "quiet")
+            if (shouldMute != muting) { muting = shouldMute; cloudUserSpeaking(session, muting) }
+
+            val final = decoder.acceptWaveForm(buffer, count)
+            partialBytes += count
+            if (!final && partialBytes < 6400) continue
+            partialBytes = 0
+            val text = VoiceAlarmOfflineSpeech.text(if (final) decoder.result else decoder.partialResult, final)
+            val source = turn
+            if (final) {
+              val evidence = source.endpoint()
+              turn = capture(); previousDraft = ""; speechRecognized = false
+              if (text.isEmpty() || (!evidence.hasPlaybackOverlap && !evidence.quietSpeech)) continue
+              runOnUiThread {
+                if (!current()) return@runOnUiThread
+                onSpeechChunk(text, true, evidence, system = true)
+              }
+            } else if (text.isNotEmpty()) {
+              val playback = VoiceAlarmRingingService.playbackTextSnapshot()
+              if (source.isPlaybackDraft(text, playback)) continue
+              speechRecognized = source.frameOutput == "quiet" ||
+                VoiceAlarmConversationGate.canPauseWithDistinctSpeech(text, playback.active) ||
+                (source.frameOutput == "music" && VoiceAlarmConversationGate.canPauseForSpeech(text))
+              if (text == previousDraft && playback.active.isEmpty()) continue
+              previousDraft = text
+              runOnUiThread {
+                if (!current() || source.windowId != captureWindowId || waitingForQuiet) return@runOnUiThread
+                if (pauseOnStableCue(text, source, requireDistinct = true)) return@runOnUiThread
+                if (requestedTurn) listenWindow.activity(nowUptime())
+                if (VoiceAlarmRingingService.outputKind() == "quiet" && !aiBusy) transcriptView?.text = "正在听写：$text"
+              }
+            }
+          }
+        }
+      } catch (_: InterruptedException) {
+        // A new alarm or an explicit provider change released this worker.
+      } catch (e: Exception) { failed(e) }
+        catch (e: LinkageError) { failed(e) }
+    }.apply { name = "voice-alarm-offline-stt"; isDaemon = true; start() }
+  }
+
   private fun startMicrosoftCloudStt(cfg: JSONObject) {
     if (cloudSttActive && isCloudSttHealthy()) return
     if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -2730,7 +2870,7 @@ class VoiceAlarmActivity : Activity() {
 
   private fun defaultSpeechHotwords(): List<String> = listOf(
     "讯飞", "微信", "DeepSeek", "ChatGPT", "API", "Flutter", "源码", "编译", "报错",
-    "关闭背景音乐", "播放背景音乐", "关闭闹钟", "延迟五分钟", "AI Wakeup",
+    "闹钟助手", "暂停播报", "关闭背景音乐", "播放背景音乐", "关闭闹钟", "延迟五分钟", "AI Wakeup",
     "模型", "语音识别", "语音播报", "语音转文字", "转文字", "闹钟", "TTS", "AI",
     "动态纠错", "自动提交", "热词", "上下文", "用户体验", "功能", "沟通", "表达"
   )
@@ -3752,10 +3892,12 @@ class VoiceAlarmActivity : Activity() {
 
   private fun listenAgain(delayMs: Long = 0L) {
     if (waitingForQuiet) return
-    if (selectedSttProvider() == "native" &&
-        nativeRecovery.waitForPlaybackEnd(VoiceAlarmRingingService.outputKind() == "voice")) return
+    if (usingBundled) {
+      if (!destroyed && !closingAlarm && !cloudSttActive) startVoiceAssistant()
+      return
+    }
     recoverStuckPlaybackStateIfNeeded()
-    if (destroyed || closingAlarm || listening || nativeTurn.active) return
+    if (destroyed || closingAlarm || listening || nativeTurn.active || usingBundled) return
     // Cloud STT is driven by its own continuous recorder thread.  Do not mark
     // listening=true when no native SpeechRecognizer exists; that fake state was
     // able to block all future recovery after TTS/barge-in handoff.
@@ -3777,7 +3919,6 @@ class VoiceAlarmActivity : Activity() {
       if (nowUptime() < nativeRetryAt) { listenAgain(0L); return@Runnable }
       recoverStuckPlaybackStateIfNeeded()
       if (destroyed || closingAlarm || listening || nativeTurn.active) return@Runnable
-      if (nativeRecovery.waitForPlaybackEnd(VoiceAlarmRingingService.outputKind() == "voice")) return@Runnable
       val voiceTailMs = VoiceAlarmRingingService.voiceOutputTailMs()
       if (voiceTailMs > 0L) { listenAgain(voiceTailMs); return@Runnable }
       if (recognizer == null) {
@@ -3832,12 +3973,13 @@ class VoiceAlarmActivity : Activity() {
         r.startListening(i)
         listening = true
         listeningStartedAt = System.currentTimeMillis()
-      } catch (_: Throwable) {
+      } catch (error: RuntimeException) {
+        logVoice("stt.native.startFailed", "system engine rejected start", mapOf("error" to error.javaClass.simpleName))
         userSpeaking(false)
         nativeCapture = null
         nativeTurn.cancel(); listening = false
         listeningStartedAt = 0L
-        listenAgain(800)
+        if (!useBundledRecognition(VoiceAlarmNativeRecovery.LocalReason.SERVICE_UNAVAILABLE)) listenAgain(800)
       }
     }
     speechHandler.postAtTime(nativeRestart!!, due)
@@ -3965,7 +4107,6 @@ class VoiceAlarmActivity : Activity() {
         alarmVoicePlaying = false
         alarmPlaybackWatchdogRunnable = null
         markPostPlaybackHandoff(0)
-        resetIdleNativeCaptureAfterPlayback()
         listenAgain(0)
       }
     }
@@ -4112,7 +4253,6 @@ class VoiceAlarmActivity : Activity() {
         speaking = false
         VoiceAlarmRingingService.setSpeaking(VoiceAlarmMusicState.Speaker.ASSISTANT, mixerOwner, false)
         markPostPlaybackHandoff()
-        resetIdleNativeCaptureAfterPlayback()
       }
     }
     val nativeTimeout = nativeTurn.timeoutMs(endpointingConfig().maxUtteranceMs, hasLevelCallbacks = nativeSignal.rmsCallbacks > 0)
@@ -4156,7 +4296,6 @@ class VoiceAlarmActivity : Activity() {
         speaking = false
         VoiceAlarmRingingService.setSpeaking(VoiceAlarmMusicState.Speaker.ASSISTANT, mixerOwner, false)
         markPostPlaybackHandoff()
-        if (restart) resetIdleNativeCaptureAfterPlayback()
         transcriptView?.append("\n（播报状态已自动恢复，继续聆听…）")
         if (speechBuffer.isNotBlank()) {
           scheduleBufferedSpeechProcessing(350L)
@@ -4185,7 +4324,6 @@ class VoiceAlarmActivity : Activity() {
     }
     speaking = false
     markPostPlaybackHandoff(3000L)
-    if (restart) resetIdleNativeCaptureAfterPlayback()
     resetBatchCurrentCaptureForSpeakerPlayback("AI 语音播报刚结束：非实时录音保持就绪，但会先用严格近端真人声确认，避免把 TTS 尾音当成你说话。", cooldownMs = 160L, preserveOpenRecorder = true)
     scheduleBatchRecorderRefreshAfterPlayback()
     if (speechBuffer.isNotBlank()) {
