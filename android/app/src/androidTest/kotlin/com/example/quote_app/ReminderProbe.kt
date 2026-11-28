@@ -18,8 +18,8 @@ class ReminderProbe : Instrumentation() {
             check(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") { "Disposable emulator only" }
             val phase = options.getString("phase", "kill")
             if (phase == "voice_audio") {
-                verifyVoiceAlarmAudio(targetContext.applicationContext, context)
-                result.putString("stream", "REMINDER_PROBE_READY:$phase\n")
+                val outcome = verifyVoiceAlarmAudio(targetContext.applicationContext, context)
+                result.putString("stream", "$outcome\nREMINDER_PROBE_READY:$phase\n")
                 finish(-1, result)
                 return
             }

@@ -5,7 +5,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Drives the APK's offline decoders with synthetic Mandarin PCM, with device networking disabled. */
-internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context) {
+internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
+  var outcome = ""
   fun audio(name: String) = fixtures.assets.open("voice_alarm/$name.pcm").use { it.readBytes() }
   val prompt = audio("prompt")
   val wake = audio("wake")
@@ -58,5 +59,38 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context) {
     check(route(command) == VoiceAlarmConversationGate.Route.LOCAL) { "stop routed incorrectly: $command" }
     val question = transcript("direct")
     check(question == "请问现在几点了" && route(question) == VoiceAlarmConversationGate.Route.SEND) { "question lost: $question" }
+
+    // Replay two simultaneous tracks; stop only the speaker when the actual partial policy admits an interruption.
+    // The recognizer continues with the same PCM stream until its final. The question never includes the prompt.
+    recognizer.reset()
+    var pausedAt = -1
+    val userTrack = ByteBuffer.wrap(audio("direct")).order(ByteOrder.LITTLE_ENDIAN)
+    val speakerTrack = ByteBuffer.wrap(prompt).order(ByteOrder.LITTLE_ENDIAN)
+    val capture = VoiceAlarmCapture(1, true, "voice", 1, startedDuringSpokenOutput = true)
+    capture.notePlayback(reference)
+    val finals = mutableListOf<String>()
+    for (ms in 0 until 10000 step 20) {
+      val frame = ByteBuffer.allocate(640).order(ByteOrder.LITTLE_ENDIAN)
+      repeat(320) {
+        val speaker = if (pausedAt < 0 && speakerTrack.hasRemaining()) speakerTrack.short * 0.18 else 0.0
+        val user = if (ms >= 2000 && userTrack.hasRemaining()) userTrack.short * 0.75 else 0.0
+        frame.putShort((speaker + user).toInt().coerceIn(-32768, 32767).toShort())
+      }
+      val final = recognizer.acceptWaveForm(frame.array(), 640)
+      if (!final && ms % 200 != 0) continue
+      val text = VoiceAlarmOfflineSpeech.text(if (final) recognizer.result else recognizer.partialResult, final)
+      val isolated = capture.userSpeech(text, reference)
+      if (final && isolated.isNotBlank()) finals += isolated
+      if (!final && pausedAt < 0 && capture.confirmedPause(isolated, ms.toLong(), reference.active, requireDistinctSpeech = true)) {
+        pausedAt = ms
+      }
+    }
+    check(pausedAt in 2000..4400) { "direct speech did not pause the reminder: $pausedAt" }
+    check(finals.singleOrNull()?.let {
+      it.startsWith("请问") && it.contains("几点") && it.length <= 12 && route(it) == VoiceAlarmConversationGate.Route.SEND
+    } == true) { "mixed audio did not yield one user-only question: $finals" }
+    outcome = "voice_audio wake, quoted wake, silence, stop and direct speech passed; " +
+      "simulated interruption after ${pausedAt - 2000}ms, admitted only: ${finals.single()}"
   }
+  return outcome
 }

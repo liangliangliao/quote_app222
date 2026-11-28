@@ -305,6 +305,45 @@ object VoiceAlarmConversationGate {
       ((specificRequest(text, minimumLength = 5) || VoiceAlarmCommands.isStop(text)) && distinctFromSpoken(text, sources))
   }
 
+  private val spokenClauses = Regex("""[。，！？、；：,.!?;:\n]+""")
+
+  /** An ASR segment can start with an audible clause, then continue with the user's question.
+   * Only remove a verbatim prefix ending at an actual clause boundary in the playback reference.
+   * A later return to the speaker's text is ambiguous and must never be submitted as a question. */
+  fun userSpeechAfterPlayback(raw: String, references: List<String>): String {
+    if (references.isEmpty()) return raw
+    val normalized = VoiceAlarmSpeechPolicy.normalized(raw)
+    if (normalized.length < 8) return raw
+    var lead = 0
+    for (source in references) {
+      val spoken = StringBuilder()
+      for (clause in source.split(spokenClauses)) {
+        spoken.append(VoiceAlarmSpeechPolicy.normalized(clause))
+        val begin = spoken.lastIndexOf(normalized.take(6))
+        if (begin < 0) continue
+        val length = spoken.length - begin
+        if (length > lead && length < normalized.length && normalized.startsWith(spoken.substring(begin))) lead = length
+      }
+    }
+    if (lead == 0 || VoiceAlarmSpeechPolicy.isEcho(raw, references, true)) return raw
+    val prefix = normalized.take(lead)
+    if (listOf("不要", "不", "别", "不能", "不用", "不要说", "不能说", "可以说", "比如说").any(prefix::endsWith)) return ""
+    // Preserve the punctuation/case of the user's words. Never drop a leading negation.
+    var index = 0
+    var letters = 0
+    while (index < raw.length && letters < lead) if (raw[index++].isLetterOrDigit()) letters++
+    val tail = raw.substring(index).dropWhile { it.isWhitespace() || it in "。，！？、；：,.!?;:" }
+    val body = VoiceAlarmSpeechPolicy.normalized(tail)
+    if (body.isEmpty()) return raw
+    val containsAnotherPassage = references.any { source ->
+      val spoken = VoiceAlarmSpeechPolicy.normalized(source)
+      body.windowed(5).any { it in spoken }
+    }
+    if (!containsAnotherPassage && canPauseWithDistinctSpeech(tail, references)) return tail
+    // Mixed wake phrases can only request a clean microphone window.
+    return if (unspokenWake(raw, references) != null) raw else ""
+  }
+
   fun decide(raw: String, sources: List<String>, mixed: Boolean, final: Boolean, reliable: Boolean,
              armed: Boolean, localCommand: Boolean, passive: Boolean, overlapConfirmed: Boolean = false,
              stableDraft: Boolean = false, nearEndSpeech: Boolean = false, spokenPlayback: Boolean = false,
@@ -428,6 +467,9 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   private var nearEndHangoverMs = 0L
   var frameOutput = initialOutput
     private set
+
+  @Synchronized fun userSpeech(text: String, current: VoiceAlarmPlaybackReference.Snapshot): String =
+    VoiceAlarmConversationGate.userSpeechAfterPlayback(text, (sources + current.active).distinct())
 
   @Synchronized fun confirmedWake(text: String, now: Long, current: VoiceAlarmPlaybackReference.Snapshot): Boolean {
     if (sealed || current.active.isEmpty()) return false

@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v63"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v64"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private fun logVoice(event: String, detail: String = "", data: Map<String, Any?> = emptyMap()) {
@@ -803,18 +803,22 @@ class VoiceAlarmActivity : Activity() {
                                requireDistinct: Boolean = false): Boolean {
     if (capture == null || capture.windowId != captureWindowId || waitingForQuiet) return false
     val playback = VoiceAlarmRingingService.playbackTextSnapshot()
-    if (capture.confirmedWake(text, nowUptime(), playback)) {
+    val candidate = capture.userSpeech(text, playback)
+    if (candidate.isEmpty()) return false
+    val addressedBody = VoiceAlarmConversationGate.withoutAddress(candidate)
+    // When a partial already contains a question, pause playback without resetting its decoder.
+    if ((addressedBody == candidate || addressedBody.isBlank()) && capture.confirmedWake(text, nowUptime(), playback)) {
       logVoice("stt.bargeIn.wake", "wake phrase opened a quiet turn during spoken playback",
         mapOf("pipeline" to batchChatPipelineVersion))
       startRequestedTurn()
       return true
     }
     if (aiBusy || speechBuffer.isNotBlank()) return false
-    if (iflytekRealtime && !capture.hasNearEndSpeech()) return false
+    if (iflytekRealtime && !capture.hasNearEndSpeech() && candidate == text) return false
     val sources = playback.active
     val system = capture === nativeCapture
     if (sources.isEmpty() || (!speaking && !alarmVoicePlaying && VoiceAlarmRingingService.liveVoiceText == null) ||
-        !capture.confirmedPause(text, nowUptime(), sources, requireDistinctSpeech = system || iflytekRealtime || requireDistinct)) return false
+        !capture.confirmedPause(candidate, nowUptime(), sources, requireDistinctSpeech = system || iflytekRealtime || requireDistinct)) return false
     if (system && !nativeTurn.awaitingFinal) userSpeaking(true)
     logVoice("stt.bargeIn", "stable candidate pauses spoken playback and keeps the current capture", mapOf("pipeline" to batchChatPipelineVersion))
     interruptPlaybackForUserSpeech(text)
@@ -4466,9 +4470,16 @@ class VoiceAlarmActivity : Activity() {
                             reliable: Boolean = true, stableDraft: Boolean = false, system: Boolean = false,
                             iflytekRealtime: Boolean = false, submittedManually: Boolean = false) {
     if (destroyed || closingAlarm) return
-    val text = chunk.trim()
     if (waitingForQuiet || !evidence.belongsTo(captureWindowId)) {
       logVoice("stt.route.stale", "ignored transcript from previous capture", mapOf("pipeline" to batchChatPipelineVersion))
+      return
+    }
+    val raw = chunk.trim()
+    val text = if (evidence.spokenPlayback)
+      VoiceAlarmConversationGate.userSpeechAfterPlayback(raw, evidence.sources) else raw
+    if (text.isEmpty() && raw.isNotEmpty()) {
+      logVoice("stt.route", "overlapping playback could not be separated",
+        mapOf("route" to "IGNORE", "chars" to raw.length, "pipeline" to batchChatPipelineVersion))
       return
     }
     val local = isLocalCommand(text)
@@ -4478,7 +4489,7 @@ class VoiceAlarmActivity : Activity() {
       system || (iflytekRealtime && (overlap == VoiceAlarmConversationGate.PlaybackOverlap.MUSIC ||
         evidence.nearEndSpeech || evidence.matchesConfirmedCue(text)))
     }
-    val allowSpokenDirect = !iflytekRealtime || (evidence.quietSpeech && evidence.matchesConfirmedCue(text))
+    val allowSpokenDirect = !iflytekRealtime || ((evidence.quietSpeech || raw != text) && evidence.matchesConfirmedCue(text))
     val decision = VoiceAlarmConversationGate.decide(text, evidence.sources, evidence.mixed, finalChunk,
       reliable, armed = armed, localCommand = local, passive = !armed, overlapConfirmed = overlapConfirmed,
       stableDraft = stableDraft, nearEndSpeech = evidence.nearEndSpeech, spokenPlayback = evidence.spokenPlayback,
@@ -4487,7 +4498,7 @@ class VoiceAlarmActivity : Activity() {
       "sources" to evidence.sources.size, "recentPlayback" to evidence.recentPlayback.size,
       "mixCause" to evidence.mixCause, "armed" to armed, "quietSpeech" to evidence.quietSpeech,
       "nearEndSpeech" to evidence.nearEndSpeech, "spokenPlayback" to evidence.spokenPlayback, "playbackOverlap" to playbackOverlap?.name,
-      "retryReason" to decision.retryReason?.name, "chars" to text.length, "final" to finalChunk, "pipeline" to batchChatPipelineVersion))
+      "retryReason" to decision.retryReason?.name, "removedPlaybackLead" to (raw != text), "chars" to text.length, "final" to finalChunk, "pipeline" to batchChatPipelineVersion))
     batchAwaitingAiCommit = false
     when (decision.route) {
       VoiceAlarmConversationGate.Route.ECHO, VoiceAlarmConversationGate.Route.DRAFT, VoiceAlarmConversationGate.Route.IGNORE -> return

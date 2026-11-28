@@ -230,6 +230,17 @@ fun main() {
     check(!VoiceAlarmWakePhrase.absentFrom(clean.copy(active = listOf("请说闹钟助手"))))
     check(!VoiceAlarmWakePhrase.absentFrom(clean.copy(recent = listOf("闹钟助手"))))
   }
+  scenario("separate an addressed user suffix only at an actual audible clause boundary") {
+    val reminder = listOf("早上好，新的一天开始了。愿你平静、专注、充满力量。")
+    fun isolate(raw: String) = VoiceAlarmConversationGate.userSpeechAfterPlayback(raw, reminder)
+    check(isolate("早上好新的一天开始了，请问现在几点了？") == "请问现在几点了？")
+    check(isolate("早上好新的一天开始了关闭闹钟") == "关闭闹钟")
+    check(isolate("早上好新的一天开始了请问现在几点了愿你平静专注充满力量").isEmpty())
+    check(isolate("你刚说新的一天开始了是什么意思") == "你刚说新的一天开始了是什么意思")
+    check(isolate("早上好新的一天开始了") == "早上好新的一天开始了")
+    val negation = VoiceAlarmConversationGate.userSpeechAfterPlayback("我提醒你千万不要关闭闹钟", listOf("我提醒你千万不要。"))
+    check(negation.isEmpty())
+  }
   scenario("stable system words pause playback and retain the recognizer for the final sentence") {
     val reminder = listOf("早上好，先喝水，再活动一下。")
     val capture = VoiceAlarmCapture(3, true, "voice")
