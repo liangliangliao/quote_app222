@@ -253,8 +253,15 @@ object VoiceAlarmSpeechPolicy {
 object VoiceAlarmWakePhrase {
   private val tokens = Regex("""(?:^|\s)闹钟\s+助手(?:\s|$)""")
   fun containsTokens(raw: String) = tokens.containsMatchIn(raw)
+  fun admits(before: VoiceAlarmFrameStamp, after: VoiceAlarmFrameStamp): Boolean =
+    before.windowId == after.windowId && before.spokenEpoch == after.spokenEpoch &&
+      listOf(before, after).all { stamp ->
+        (!stamp.spokenOutput || stamp.playback.active.isNotEmpty() || stamp.playback.recent.isNotEmpty()) &&
+          absentFrom(stamp.playback)
+      }
+
   fun absentFrom(reference: VoiceAlarmPlaybackReference.Snapshot) =
-    reference.active.isNotEmpty() && (reference.active + reference.recent).none {
+    (reference.active + reference.recent).none {
       "闹钟助手" in VoiceAlarmSpeechPolicy.normalized(it)
     }
 }
@@ -295,7 +302,7 @@ object VoiceAlarmConversationGate {
   private val address = Regex("""^(小名小名|闹钟助手|你好AI|AI助手|(?:小名|助手)(?=$|[\s，。！？、：,:.!?]))[\s，。！？、：,:.!?]*""", RegexOption.IGNORE_CASE)
   // Android recognition often omits question marks. Use grammatical cues, keeping the original transcript.
   private val questionStart = Regex("^(?:为什么|为何|怎么|怎样|如何|能否|可否|能不能|可不可以|是不是|要不要|有没有).+")
-  private val questionWords = Regex("(?:什么|谁|哪里|哪儿|哪[个位种些天年本条项部]|多少|几[个位种天点分秒次岁条件篇项名本部]|为什么|为何|怎么|怎样|如何|有没有|是不是|在不在|听不听得[见到])")
+  private val questionWords = Regex("(?:什么|谁|哪里|哪儿|哪[个位种些天年本条项部]|多少|多久|多长时间|几[个位种天点分秒次岁条件篇项名本部]|为什么|为何|怎么|怎样|如何|有没有|是不是|在不在|听不听得[见到])")
   private val reportedSpeech = Regex("^(?:[我你他她您]们?|大家|有人|别人)?(?:已经|早就|也)?(?:不知道|知道|记得|听说|在讨论|问过|告诉过|说过|想知道)")
   private val indefinite = Regex("^(?:无论|不管|随便).+|.+(?:都可以|都行|都一样|都没关系)$")
   private val directRequest = Regex("^(?:请问|能帮我|请?(?:帮我|提醒我|告诉我|介绍一下|解释一下|说说|讲讲|查一下|搜一下)).+|^(?:继续说|继续讲|接着说|接着讲|换一个|陪我聊聊|跟我聊聊|我(?:已经|刚)?(?:起床|起来|醒)了)$")
@@ -355,6 +362,14 @@ object VoiceAlarmConversationGate {
     return pairs.count { pair -> playback.none { it.contains(pair) } } >= maxOf(3, pairs.size / 2)
   }
 
+  fun distinctStatement(text: String, sources: List<String>): Boolean {
+    val normalized = VoiceAlarmSpeechPolicy.normalized(text)
+    if (normalized.length < 6 || sources.isEmpty()) return false
+    val pairs = normalized.windowed(2).toSet()
+    val references = sources.map(VoiceAlarmSpeechPolicy::normalized)
+    return pairs.size >= 4 && pairs.count { pair -> references.none { pair in it } } * 5 >= pairs.size * 4
+  }
+
   fun canPauseWithDistinctSpeech(text: String, sources: List<String>): Boolean {
     val addressed = withoutAddress(text)
     return isInterruption(text) || addressed.isEmpty() ||
@@ -404,7 +419,7 @@ object VoiceAlarmConversationGate {
              armed: Boolean, localCommand: Boolean, passive: Boolean, overlapConfirmed: Boolean = false,
              stableDraft: Boolean = false, nearEndSpeech: Boolean = false, spokenPlayback: Boolean = false,
              playbackOverlap: PlaybackOverlap? = null, recentPlayback: List<String> = emptyList(),
-             allowSpokenDirect: Boolean = true): Decision {
+             allowSpokenDirect: Boolean = true, confirmedStatement: Boolean = false): Decision {
     val text = raw.trim()
     val prefix = address.find(text)
     val question = prefix?.let { text.substring(it.range.last + 1).trim() }
@@ -436,6 +451,8 @@ object VoiceAlarmConversationGate {
         return Decision(Route.OPEN_MIC, "")
       // Only a complete, directed realtime final may cross the playback guard.
       completeRequestDuringPlayback -> Route.SEND
+      confirmedStatement && reliable && !localCommand && !opensMic && nearEndSpeech &&
+        playbackOverlap == PlaybackOverlap.SPOKEN && distinctStatement(text, echoSources) -> Route.SEND
       spokenPlayback && !opensMic -> return if (localCommand || question != null ||
         (matchesRequest && (overlapConfirmed || distinctDirectedSpeech))) {
         Decision(Route.RELISTEN, "", RetryReason.PLAYBACK_OVERLAP)
@@ -458,7 +475,7 @@ object VoiceAlarmConversationGate {
 data class VoiceAlarmFrameStamp(val windowId: Long, val outputEpoch: Long, val output: String,
                                 val spokenOutput: Boolean = output == "voice",
                                 val playback: VoiceAlarmPlaybackReference.Snapshot = VoiceAlarmPlaybackReference.Snapshot(),
-                                val spokenEpoch: Long = outputEpoch)
+                                val spokenEpoch: Long = outputEpoch, val capturedAt: Long = 0L)
 
 /** Immutable at the microphone endpoint. Network delays cannot erase a playback overlap. */
 class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
@@ -486,6 +503,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     val nearEndSpeech: Boolean = false,
     val spokenPlayback: Boolean = false,
     val recentPlayback: List<String> = emptyList(),
+    val localWake: Boolean = false,
   ) {
     val hasPlaybackOverlap get() = spokenPlayback || mixed || sources.isNotEmpty()
     val playbackOverlap get() = when {
@@ -506,6 +524,8 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       quietSpeech = quietSpeech && other.quietSpeech, spokenPlayback = spokenPlayback || other.spokenPlayback,
       recentPlayback = (recentPlayback + other.recentPlayback).distinct())
   }
+  private var localWake = false
+  @Synchronized fun noteLocalWake() { if (!sealed) localWake = true }
   private var pendingCue = ""
   private var cueAt = 0L
   private var confirmedCue = ""
@@ -547,7 +567,8 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   @Synchronized fun confirmedPause(text: String, now: Long, currentSources: List<String>, requireDistinctSpeech: Boolean = false): Boolean {
     val cue = VoiceAlarmSpeechPolicy.normalized(text)
     val allSources = (sources + currentSources).toList()
-    val directed = if (requireDistinctSpeech) VoiceAlarmConversationGate.canPauseWithDistinctSpeech(text, allSources)
+    val directed = if (nearEndSpeech && VoiceAlarmConversationGate.distinctStatement(text, allSources)) true
+      else if (requireDistinctSpeech) VoiceAlarmConversationGate.canPauseWithDistinctSpeech(text, allSources)
       else VoiceAlarmConversationGate.canPauseForSpeech(text)
     if (sealed || confirmedCue.isNotEmpty() || allSources.isEmpty() || cue.length < 3 || !directed ||
         VoiceAlarmSpeechPolicy.isEcho(text, allSources, true, partial = true)) {
@@ -673,7 +694,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       sealed = true
     }
     return Evidence(sources.toList(), mixed, cause, windowId, quietSpeech, confirmedCue, nearEndSpeech, spokenPlayback,
-      recentSources.toList())
+      recentSources.toList(), localWake)
   }
 }
 

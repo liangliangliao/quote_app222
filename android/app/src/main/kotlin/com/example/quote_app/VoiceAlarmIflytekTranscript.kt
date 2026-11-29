@@ -7,9 +7,9 @@ import java.io.IOException
 
 /** Rotate only the capture input on sustained digital silence. Outstanding transcriptions
  * and the current playback/window survive the handoff. */
-internal class VoiceAlarmIflytekInputRecovery {
+internal class VoiceAlarmIflytekInputRecovery(initial: Profile = Profile.RECOGNITION) {
   enum class Profile { RECOGNITION, RAW, COMMUNICATION }
-  var profile = Profile.RECOGNITION
+  var profile = initial
     private set
   private var attempts = 0
   private var nextAttemptAt = 0L
@@ -80,7 +80,8 @@ internal class VoiceAlarmIflytekAudio : ByteArrayOutputStream() {
 
   companion object {
     fun allowsTranscript(evidence: VoiceAlarmCapture.Evidence): Boolean =
-      evidence.spokenPlayback || evidence.quietSpeech
+      evidence.spokenPlayback || evidence.quietSpeech ||
+        (evidence.nearEndSpeech && evidence.playbackOverlap == VoiceAlarmConversationGate.PlaybackOverlap.MUSIC)
 
     fun shouldReportIncomplete(evidence: VoiceAlarmCapture.Evidence, draft: String): Boolean =
       evidence.quietSpeech && !evidence.spokenPlayback &&
@@ -107,6 +108,15 @@ internal object VoiceAlarmIflytekRecovery {
   private const val CHUNK_BYTES = 12 * 1000 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
   private const val OVERLAP_BYTES = 400 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
   private const val MIN_PROGRESS_BYTES = 800 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
+
+  // Called only after the retry supplied a final for this exact, previously uncovered interval.
+  // A short endpoint noise spike may look voiced even when both decoders hear no more words.
+  fun checkEmptyTail(pcm: ByteArray, voiced: Boolean, localDecode: (ByteArray) -> String): String {
+    if (!voiced) return ""
+    val words = localDecode(pcm)
+    if (words.isBlank() && pcm.size > 32000) throw IOException("unresolved speech after provider final")
+    return words
+  }
 
   fun finish(pcm: ByteArray, prefix: Result, transcribe: (ByteArray) -> Result,
              merge: (String, String) -> String, recoverEmpty: (ByteArray) -> String): String {

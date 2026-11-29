@@ -43,6 +43,50 @@ fun main() {
       recoverEmpty = { check(it.contentEquals(pcm.copyOfRange(32000, 64000))); "明天会下雨吗" })
     check(result == "请问明天会下雨吗")
   }
+  scenario("v65 exam question keeps its finalized prefix and checks every one of the 26,240 remaining bytes") {
+    val pcm = ByteArray(524160) { (it % 97).toByte() }
+    val question = "闹钟助手，距离中国公务员考试时间还有多久？"
+    for (extra in listOf("", "还有面试呢")) {
+      val result = VoiceAlarmIflytekRecovery.finish(pcm, VoiceAlarmIflytekRecovery.Result(question, 497920),
+        transcribe = { VoiceAlarmIflytekRecovery.Result("", it.size) }, merge = String::plus,
+        recoverEmpty = { missing ->
+          check(missing.contentEquals(pcm.copyOfRange(497920, 524160)))
+          VoiceAlarmIflytekRecovery.checkEmptyTail(missing, true) { extra }
+        })
+      check(result == question + extra)
+      val route = VoiceAlarmConversationGate.decide(result, emptyList(), mixed = true, final = true,
+        reliable = true, armed = false, localCommand = false, passive = true, overlapConfirmed = true)
+      check(route.route == VoiceAlarmConversationGate.Route.SEND && route.text == result.substringAfter("，"))
+    }
+    rejects { VoiceAlarmIflytekRecovery.checkEmptyTail(ByteArray(64000), true) { "" } }
+    rejects { VoiceAlarmIflytekRecovery.checkEmptyTail(ByteArray(26240), true) { throw java.io.IOException() } }
+  }
+  scenario("system recording retains the speech onset and continuation; close N-best hypotheses require corroboration") {
+    val capture = VoiceAlarmEndpointAudio()
+    repeat(100) { capture.append(ByteArray(640), 640, false) }
+    val voice = ByteArray(640) { 73 }
+    capture.append(voice, voice.size, true)
+    repeat(20) { capture.append(ByteArray(640), 640, false) }
+    val pcm = capture.finish()
+    check(pcm.size == 16000 + 21 * 640 && pcm.copyOfRange(16000, 16640).contentEquals(voice))
+    val question = "距离中国公务员考试时间还有多久"
+    val candidates = listOf("距离中国公园考试时间还有多久", question)
+    check(VoiceAlarmNativeTurn.bestCandidate(candidates, floatArrayOf(.88f, .85f), question) == question)
+    check(VoiceAlarmNativeTurn.bestCandidate(candidates, floatArrayOf(.94f, .51f), question) == candidates[0])
+    check(VoiceAlarmNativeTurn.bestCandidate(candidates, floatArrayOf(-1f, -1f), question) == candidates[0])
+    check(VoiceAlarmNativeTurn.bestCandidate(listOf("不要关闭闹钟", "关闭闹钟"), floatArrayOf(.85f,.84f), "关闭闹钟") == "不要关闭闹钟")
+    check(VoiceAlarmConversationGate.canPauseWithDistinctSpeech(question, listOf("新的一天开始了")))
+  }
+  scenario("spoken statements interrupt only after stable words, distinct speaker text and foreground voice agree") {
+    val reference = listOf("新的一天开始了，先喝几口水。")
+    fun route(text: String, verified: Boolean, near: Boolean) = VoiceAlarmConversationGate.decide(text,
+      reference, true, true, true, false, false, true, spokenPlayback = true, nearEndSpeech = near,
+      playbackOverlap = VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN, confirmedStatement = verified).route
+    check(route("我今天有另外的安排", true, true) == VoiceAlarmConversationGate.Route.SEND)
+    check(route("我今天有另外的安排", false, true) != VoiceAlarmConversationGate.Route.SEND)
+    check(route("我今天有另外的安排", true, false) != VoiceAlarmConversationGate.Route.SEND)
+    check(route("新的一天开始了", true, true) == VoiceAlarmConversationGate.Route.ECHO)
+  }
   scenario("Microsoft speech distinguishes a normal no-match from a failed service") {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext("/") { exchange ->

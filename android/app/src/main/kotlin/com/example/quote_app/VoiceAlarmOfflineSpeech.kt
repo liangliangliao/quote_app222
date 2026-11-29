@@ -100,8 +100,7 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
   // Called by the sole microphone reader with an immutable frame. Never block the recorder.
   @Synchronized fun offer(pcm: ByteArray, before: VoiceAlarmFrameStamp, after: VoiceAlarmFrameStamp) {
     val number = ++sequence
-    if (stopped || after.output != "voice" || before.spokenEpoch != after.spokenEpoch ||
-        before.windowId != after.windowId || after.playback.active.isEmpty()) return
+    if (stopped || !VoiceAlarmWakePhrase.admits(before, after)) return
     val frame = Audio(pcm, after, number)
     if (!frames.offer(frame)) { frames.clear(); frames.offer(frame) }
   }
@@ -144,8 +143,11 @@ internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer) {
     window = stamp.windowId
     spokenEpoch = stamp.spokenEpoch
     lastSequence = sequence
-    if (fired) return false
     val final = decoder.acceptWaveForm(pcm, pcm.size)
+    if (fired) {
+      if (final) { decoder.result; fired = false; hits = 0 }
+      return false
+    }
     partialBytes += pcm.size
     if (!final && partialBytes < 5120) return false
     partialBytes = 0
@@ -160,7 +162,8 @@ internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer) {
         minOf(a.optDouble("conf"), b.optDouble("conf")) >= 0.85
     }
     fired = detected && (hits >= 2 || confident) && VoiceAlarmWakePhrase.absentFrom(stamp.playback)
-    if (final) hits = 0
-    return fired
+    val notify = fired
+    if (final) { hits = 0; fired = false }
+    return notify
   }
 }

@@ -40,6 +40,36 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     check(wakeAtMs(mixed, reference).single() in 2000..5400) { "user wake not detected during playback" }
   }
 
+  // Exercise the actual microphone observer, including cold startup during the music intro.
+  val events = java.util.concurrent.LinkedBlockingQueue<Long>()
+  val ready = java.util.concurrent.CountDownLatch(1)
+  val problems = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+  VoiceAlarmWakeDetector(app, { events.offer(it.windowId) }, { ready.countDown() }, {
+    problems.set(it); ready.countDown()
+  }).use { observer ->
+    check(ready.await(30, java.util.concurrent.TimeUnit.SECONDS) && problems.get() == null)
+    fun feed(id: Long, pcm: ByteArray, output: String, ref: VoiceAlarmPlaybackReference.Snapshot) {
+      val stamp = VoiceAlarmFrameStamp(id, id, output, playback = ref)
+      for (start in pcm.indices step 640)
+        observer.offer(pcm.copyOfRange(start, minOf(start + 640, pcm.size)), stamp, stamp)
+    }
+    val empty = VoiceAlarmPlaybackReference.Snapshot()
+    // Instrumental backing remains present both before and during the recorded wake.
+    val intro = ByteBuffer.allocate(96000).order(ByteOrder.LITTLE_ENDIAN)
+    val words = ByteBuffer.wrap(wake).order(ByteOrder.LITTLE_ENDIAN)
+    for (i in 0 until intro.capacity() / 2) {
+      val music = kotlin.math.sin(2.0 * Math.PI * 330 * i / 16000) * 220
+      val voice = if (i >= 16000 && words.hasRemaining()) words.short.toInt() else 0
+      intro.putShort((music + voice).toInt().coerceIn(-32768, 32767).toShort())
+    }
+    feed(1, intro.array().copyOf(32000), "music", empty)
+    feed(2, audio("quote"), "tail", empty.copy(recent = listOf("请说闹钟助手")))
+    feed(3, intro.array() + silence, "music", empty)
+    check(events.poll(20, java.util.concurrent.TimeUnit.SECONDS) == 3L) { "single music-intro wake missed or echoed" }
+    feed(4, wake + silence, "quiet", empty)
+    check(events.poll(20, java.util.concurrent.TimeUnit.SECONDS) == 4L) { "quiet wake missed or duplicated" }
+  }
+
   // The device log had a live recorder returning exactly 38,400 zero bytes per
   // window. Drive the same input policy, then say the wake word only once on
   // the replacement source while the same reminder is still playing.

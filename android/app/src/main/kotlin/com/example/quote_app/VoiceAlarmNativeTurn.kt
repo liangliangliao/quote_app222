@@ -45,9 +45,28 @@ class VoiceAlarmNativeTurn {
   }
 
   companion object {
-    fun bestCandidate(candidates: List<String>?): String =
-      candidates?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    fun bestCandidate(candidates: List<String>?, scores: FloatArray? = null, corroboration: String = "",
+                      isControl: (String) -> Boolean = VoiceAlarmCommands::isStop): String {
+      val words = candidates.orEmpty()
+      val first = words.indexOfFirst { it.isNotBlank() }
+      if (first < 0) return ""
+      val preferred = words[first].trim()
+      val reference = VoiceAlarmSpeechPolicy.normalized(corroboration)
+      if (reference.length < 4 || scores == null || scores.size != words.size ||
+          scores[first] !in 0f..1f) return preferred
+      // Only break a close confidence tie with words independently heard in the same audio.
+      // Never promote an alternative into a device command.
+      val match = words.indices.firstOrNull { i ->
+        scores[i] in 0f..1f && scores[i] >= scores[first] - 0.08f &&
+          VoiceAlarmSpeechPolicy.normalized(words[i]) == reference &&
+          !isControl(words[i]) && !isControl(preferred)
+      }
+      return match?.let { words[it].trim() } ?: preferred
+    }
   }
+
+  fun finalCandidate(words: List<String>?, scores: FloatArray?, isControl: (String) -> Boolean) =
+    bestCandidate(words, scores, corroborated, isControl)
 
   fun begin(): Boolean {
     if (active) return false
@@ -115,7 +134,7 @@ class VoiceAlarmNativeRecovery {
   private var offlineVerified = false
   private var interferenceMisses = 0
   private var lastQuietRetryAt: Long? = null
-  enum class LocalReason { PLAYBACK_EXIT, SERVICE_UNAVAILABLE, NETWORK, MISSED_SPEECH }
+  enum class LocalReason { STANDBY, PLAYBACK_EXIT, SERVICE_UNAVAILABLE, NETWORK, MISSED_SPEECH }
   var localReason: LocalReason? = null
     private set
   private var localRetryAt = 0L
@@ -127,6 +146,7 @@ class VoiceAlarmNativeRecovery {
     localReason = reason
     return true
   }
+  fun leaveStandby() { if (localReason == LocalReason.STANDBY) localReason = null }
   fun bundledUnavailable(retryAt: Long = Long.MAX_VALUE) { localReason = null; localRetryAt = retryAt }
 
   fun fallbackFor(failure: Failure, spoken: Boolean, localEngineAvailable: Boolean,
@@ -301,4 +321,34 @@ class VoiceAlarmListenWindow(private val idleMs: Long, private val connectingMs:
     waitingForReconnect = true
     expiresAt = maxOf(expiresAt, minOf(reconnectDeadline(), now + delayMs + connectingMs))
   }
+}
+
+/** One local decoder endpoint. Keep a short lead-in while idle, then every sample.
+ * If it exceeds the bound, use the local final rather than sending a truncated recording. */
+internal class VoiceAlarmEndpointAudio {
+  private val lead = ArrayDeque<ByteArray>()
+  private var leadBytes = 0
+  private var recording: java.io.ByteArrayOutputStream? = null
+  private var tooLong = false
+
+  fun append(buffer: ByteArray, count: Int, speech: Boolean) {
+    if (tooLong) return
+    if (recording == null && speech) {
+      recording = java.io.ByteArrayOutputStream().also { out -> lead.forEach { out.write(it) } }
+      lead.clear()
+    }
+    val out = recording
+    if (out == null) {
+      lead.addLast(buffer.copyOf(count))
+      leadBytes += count
+      while (leadBytes > 16000) leadBytes -= lead.removeFirst().size
+    } else if (out.size() + count <= 60 * 32000) {
+      out.write(buffer, 0, count)
+    } else {
+      recording = null
+      tooLong = true
+    }
+  }
+
+  fun finish() = recording?.toByteArray() ?: ByteArray(0)
 }
