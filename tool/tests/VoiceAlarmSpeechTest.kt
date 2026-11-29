@@ -23,6 +23,19 @@ fun main() {
     check(commit.nextCheckDelay(44999L, false) == 1L)
     check(commit.nextCheckDelay(45000L, false) == 0L)
   }
+  scenario("two empty endpoints after a finished movie request leave its original deadline intact") {
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    val words = "推荐一部电影给我"
+    val decision = VoiceAlarmConversationGate.decide(words, emptyList(), true, true, true, true, false, false,
+      nearEndSpeech = true, playbackOverlap = VoiceAlarmConversationGate.PlaybackOverlap.MUSIC)
+    check(decision.route == VoiceAlarmConversationGate.Route.SEND && decision.text == words)
+    commit.accept(10000, 0, false)
+    for (time in listOf(728L, 5762L)) {
+      check(!commit.incomplete(unresolved = false))
+      check(commit.nextCheckDelay(time, false) == 10000L - time)
+    }
+    check(commit.nextCheckDelay(10000L, false) == 0L)
+  }
   scenario("an Android service without levels gets one final-only session to complete") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
     commit.accept(5000L, 1000L, false)
@@ -33,7 +46,7 @@ fun main() {
   scenario("an unresolved second segment cannot submit the prefix even after a long timeout") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
     commit.accept(10000L, 0L, false)
-    commit.incomplete()
+    commit.incomplete(unresolved = true)
     check(commit.nextCheckDelay(90000L, false) < 0L)
     commit.accept(10000L, 91000L, false)
     check(commit.nextCheckDelay(101000L, false) == 0L)
@@ -46,7 +59,7 @@ fun main() {
   scenario("repeating a clipped draft repairs only the unfinished segment") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
     commit.accept(10000L, 1000, false)
-    commit.incomplete("再查一下")
+    commit.incomplete("再查一下", true)
     check(commit.append("看看天气。再查一下", "再查一下机票") == "看看天气。再查一下机票")
     check(commit.append("看看天气。再查一下", "看看天气，再查一下机票") == "看看天气，再查一下机票")
     check(commit.append("看看天气。再查一下", "明天的机票") == "看看天气。再查一下明天的机票")

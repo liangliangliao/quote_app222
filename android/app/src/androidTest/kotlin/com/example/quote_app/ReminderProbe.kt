@@ -24,7 +24,10 @@ class ReminderProbe : Instrumentation() {
                     val resultQueue = java.util.concurrent.LinkedBlockingQueue<Pair<String,String>>()
                     runOnMainSync {
                         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                        VoiceAlarmSystemRecording(targetContext.applicationContext, handler, VoiceAlarmCommands::isStop)
+                        VoiceAlarmSystemRecording(targetContext.applicationContext, handler, VoiceAlarmCommands::isStop) { app ->
+                            android.speech.SpeechRecognizer.createSpeechRecognizer(app, android.content.ComponentName(
+                                app.packageName, "com.example.quote_app.RecordedSpeechProbeService"))
+                        }
                             .recognize(input, "local fallback") { text, engine -> resultQueue.offer(text to engine) }
                     }
                     return resultQueue.poll(20, java.util.concurrent.TimeUnit.SECONDS)

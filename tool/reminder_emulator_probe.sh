@@ -33,21 +33,12 @@ await_pair() {
 }
 
 seed voice_audio
-# Bind Android's real SpeechRecognizer to a test-only service on this disposable device.
-original_recognizer=$(adb shell settings get secure voice_recognition_service | tr -d '\r')
-restore_recognizer() {
-  if [[ $original_recognizer == null ]]; then
-    adb shell settings delete secure voice_recognition_service
-  else
-    adb shell settings put secure voice_recognition_service "$original_recognizer"
-  fi
-}
-trap restore_recognizer EXIT
 adb shell pm grant "$task_package" android.permission.RECORD_AUDIO
-adb shell settings put secure voice_recognition_service "$task_package.test/$task_package.RecordedSpeechProbeService"
-seed voice_system_pcm
-restore_recognizer
-trap - EXIT
+if ! seed voice_system_pcm; then
+  adb logcat -d -s AndroidRuntime SpeechRecognizer RecognitionService SpeechRecognitionManagerService > probe-speech-service.txt
+  cat probe-speech-service.txt
+  exit 1
+fi
 if [[ ${1:-all} == voice_audio ]]; then exit 0; fi
 seed kill
 adb shell input keyevent 223

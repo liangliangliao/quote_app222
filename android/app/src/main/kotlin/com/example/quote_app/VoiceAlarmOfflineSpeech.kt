@@ -80,6 +80,16 @@ internal object VoiceAlarmOfflineSpeech {
     } finally { if (temp.exists()) temp.deleteRecursively() }
   }
 
+  // Missing word scores are common. Only flag a multiword result when a majority
+  // of its scored words are weak, so a single name cannot reject an entire question.
+  fun weakFinal(json: String): Boolean {
+    val words = JSONObject(json).optJSONArray("result") ?: return false
+    val scores = (0 until words.length()).mapNotNull { index ->
+      words.optJSONObject(index)?.optDouble("conf")?.takeIf { it in 0.0..1.0 }
+    }
+    return scores.size >= 3 && scores.count { it < 0.55 } * 2 > scores.size
+  }
+
   private val hanBoundary = Regex("""(?<=\p{IsHan})\s+(?=\p{IsHan})""")
   fun text(json: String, final: Boolean): String =
     JSONObject(json).optString(if (final) "text" else "partial").replace(hanBoundary, "").trim()

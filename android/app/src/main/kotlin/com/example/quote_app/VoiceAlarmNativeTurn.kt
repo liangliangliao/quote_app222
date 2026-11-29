@@ -120,7 +120,7 @@ class VoiceAlarmNativeTurn {
 
 /** Recovery decisions are scoped to one alarm. Network loss and an empty recognition are distinct. */
 class VoiceAlarmNativeRecovery {
-  enum class Failure { NETWORK, NO_MATCH, BUSY, LANGUAGE, PERMISSION, OTHER }
+  enum class Failure { NETWORK, NO_MATCH, BUSY, LANGUAGE, PERMISSION, DISCONNECTED, OTHER }
   data class Retry(val delayMs: Long, val replaceEngine: Boolean = false)
   var onDevice = false
     private set
@@ -128,6 +128,7 @@ class VoiceAlarmNativeRecovery {
   private var triedDefaultOffline = false
   var preferOffline = false
     private set
+  private var disconnects = 0
   private var networkFailures = 0
   private var missedSpeech = 0
   private var trialEmptyResults = 0
@@ -155,6 +156,7 @@ class VoiceAlarmNativeRecovery {
     if (failure == Failure.NETWORK) networkErrorsSinceResult++
     return when {
       failure == Failure.PERMISSION -> null
+      failure == Failure.DISCONNECTED && disconnects >= 2 -> LocalReason.SERVICE_UNAVAILABLE
       failure == Failure.LANGUAGE -> LocalReason.SERVICE_UNAVAILABLE
       spoken && failure in setOf(Failure.NO_MATCH, Failure.NETWORK, Failure.BUSY, Failure.OTHER) -> LocalReason.PLAYBACK_EXIT
       failure == Failure.NETWORK && networkErrorsSinceResult >= 2 && (!localEngineAvailable || triedOnDevice) -> LocalReason.NETWORK
@@ -173,6 +175,7 @@ class VoiceAlarmNativeRecovery {
   }
 
   fun success() {
+    disconnects = 0
     networkFailures = 0
     networkErrorsSinceResult = 0
     emptyMusicTurns = 0
@@ -202,6 +205,10 @@ class VoiceAlarmNativeRecovery {
 
   fun failed(kind: Failure, localAvailable: Boolean, expectedSpeech: Boolean = false,
              allowDefaultOffline: Boolean = false, recoverEmptyQuietTurn: Boolean = false): Retry? {
+    if (kind == Failure.DISCONNECTED) {
+      disconnects++
+      return Retry(if (disconnects == 1) 250L else 8000L, replaceEngine = true)
+    }
     if (kind == Failure.PERMISSION) return null
     if (kind == Failure.NO_MATCH && (expectedSpeech || recoverEmptyQuietTurn)) missedSpeech++
     else if (kind != Failure.NETWORK) missedSpeech = 0
@@ -236,7 +243,7 @@ class VoiceAlarmNativeRecovery {
         networkFailures = (networkFailures + 1).coerceAtMost(4)
         Retry(400L shl (networkFailures - 1), replaceEngine = networkFailures == 2)
       }
-      Failure.LANGUAGE, Failure.PERMISSION -> null
+      Failure.LANGUAGE, Failure.PERMISSION, Failure.DISCONNECTED -> null
       Failure.BUSY -> Retry(1000)
       Failure.NO_MATCH -> Retry(100)
       Failure.OTHER -> Retry(350)

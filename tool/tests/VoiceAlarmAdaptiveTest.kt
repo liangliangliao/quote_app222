@@ -11,6 +11,14 @@ fun main() {
   var passed = 0
   fun scenario(name: String, body: () -> Unit) { body(); passed++; println("PASS $name") }
   fun rejects(body: () -> Unit) { check(runCatching(body).isFailure) }
+  scenario("disconnected native service is replaced and a second disconnect hands off the microphone") {
+    val recovery = VoiceAlarmNativeRecovery()
+    val error = VoiceAlarmNativeRecovery.Failure.DISCONNECTED
+    check(recovery.failed(error, false)?.replaceEngine == true)
+    check(recovery.fallbackFor(error, false, false, false) == null)
+    check(recovery.failed(error, false)?.replaceEngine == true)
+    check(recovery.fallbackFor(error, false, false, false) == VoiceAlarmNativeRecovery.LocalReason.SERVICE_UNAVAILABLE)
+  }
   scenario("iFlytek recovery keeps the finalized prefix and resumes even if a retry also ends early") {
     val pcm = ByteArray(705280) { ((it / 320) % 127).toByte() }
     var requests = 0

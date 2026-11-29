@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Accept system words only if the service drained the supplied utterance to EOF.
  * Some installed services silently ignore EXTRA_AUDIO_SOURCE and open the live mic. */
 internal class VoiceAlarmSystemRecording(private val context: Context, private val handler: Handler,
-                                        private val isControl: (String) -> Boolean) {
+                                        private val isControl: (String) -> Boolean,
+                                        private val createEngine: (Context) -> SpeechRecognizer = SpeechRecognizer::createSpeechRecognizer) {
   private var cancelCurrent: (() -> Unit)? = null
   fun cancel() { cancelCurrent?.invoke() }
 
@@ -26,7 +27,7 @@ internal class VoiceAlarmSystemRecording(private val context: Context, private v
     val engine: SpeechRecognizer
     try {
       if (!SpeechRecognizer.isRecognitionAvailable(context)) { done(local, "no_service"); return }
-      engine = SpeechRecognizer.createSpeechRecognizer(context)
+      engine = createEngine(context)
       val pipe = try { ParcelFileDescriptor.createPipe() } catch (e: Exception) { engine.destroy(); throw e }
       reader = pipe[0]
       writer = pipe[1]
