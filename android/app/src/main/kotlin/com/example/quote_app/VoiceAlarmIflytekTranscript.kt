@@ -5,16 +5,25 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
-/** One quiet retry per alarm separates input/playback trouble from normal idle speech recognition. */
+/** Rotate only the capture input on sustained digital silence. Outstanding transcriptions
+ * and the current playback/window survive the handoff. */
 internal class VoiceAlarmIflytekInputRecovery {
-  enum class Action { QUIET_RETRY, REOPEN_QUIET_INPUT }
-  var useRawMic = false
+  enum class Profile { RECOGNITION, RAW, COMMUNICATION }
+  var profile = Profile.RECOGNITION
     private set
+  private var attempts = 0
+  private var nextAttemptAt = 0L
 
-  fun observe(digitalSilence: Boolean, alreadyQuiet: Boolean): Action? {
-    if (useRawMic || !digitalSilence) return null
-    useRawMic = true
-    return if (alreadyQuiet) Action.REOPEN_QUIET_INPUT else Action.QUIET_RETRY
+  fun rotate(now: Long, silenceBytes: Long): Boolean {
+    if (!hasDigitalSilence(silenceBytes, 0) || now < nextAttemptAt) return false
+    profile = when (profile) {
+      Profile.RECOGNITION -> Profile.RAW
+      Profile.RAW -> Profile.COMMUNICATION
+      Profile.COMMUNICATION -> Profile.RECOGNITION
+    }
+    attempts++
+    nextAttemptAt = now + if (attempts < 2) 3000L else 60000L
+    return true
   }
 
   companion object {
@@ -100,7 +109,7 @@ internal object VoiceAlarmIflytekRecovery {
   private const val MIN_PROGRESS_BYTES = 800 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
 
   fun finish(pcm: ByteArray, prefix: Result, transcribe: (ByteArray) -> Result,
-             merge: (String, String) -> String): String {
+             merge: (String, String) -> String, recoverEmpty: (ByteArray) -> String): String {
     var text = prefix.text
     var covered = prefix.sentBytes.coerceIn(0, pcm.size)
     var attempts = 0
@@ -113,7 +122,12 @@ internal object VoiceAlarmIflytekRecovery {
       if (sentThrough < pcm.size && sentThrough - covered < MIN_PROGRESS_BYTES) {
         throw IOException("iFlytek ended before making progress on the unsent recording")
       }
-      text = merge(text, result.text)
+      // Bytes accepted by the server are not proof that words in the new
+      // interval were transcribed. Check only the unseen PCM, excluding overlap.
+      val merged = merge(text, result.text)
+      text = if (result.text.isBlank() || merged == text) {
+        VoiceAlarmSpeechPolicy.appendSegment(text, recoverEmpty(pcm.copyOfRange(covered, sentThrough)))
+      } else merged
       covered = sentThrough
     }
     if (covered < pcm.size) throw IOException("iFlytek retry did not cover all recorded speech")

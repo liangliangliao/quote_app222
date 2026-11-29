@@ -22,6 +22,7 @@ class VoiceAlarmNativeTurn {
   var hasSpeech = false; private set
   var awaitingFinal = false; private set
   private var draft = ""
+  private var corroborated = ""
   private var draftSince = 0L
   private var draftStable = false
   val hasDraft: Boolean get() = draft.isNotBlank()
@@ -52,7 +53,7 @@ class VoiceAlarmNativeTurn {
     if (active) return false
     overlappingSources.clear()
     active = true; ready = false; hasSpeech = false; awaitingFinal = false
-    draft = ""; draftSince = 0L; draftStable = false
+    draft = ""; corroborated = ""; draftSince = 0L; draftStable = false
     return true
   }
   fun ready() { if (active) ready = true }
@@ -68,13 +69,28 @@ class VoiceAlarmNativeTurn {
     } else if (now - draftSince >= 120L) {
       draftStable = true
     }
+    // Keep only words independently present in consecutive hypotheses. An
+    // unrelated revision invalidates the old prefix, including its negations.
+    corroborated = previous.commonPrefixWith(next)
     draft = text
     hasSpeech = true
   }
-  fun finish(text: String = ""): String? {
+  fun finish(text: String = "", cleanAudio: Boolean = false): String? {
     if (!active) return null
     active = false; ready = false; hasSpeech = false; awaitingFinal = false
-    return text.takeIf { it.isNotBlank() } ?: draft
+    if (text.isBlank()) return draft
+    val final = VoiceAlarmSpeechPolicy.normalized(text)
+    val negationDropped = corroborated.length == final.length + 1 &&
+      corroborated.firstOrNull() in listOf('别', '不', '没') && corroborated.endsWith(final)
+    if (cleanAudio && final.length >= 2 && (corroborated.length >= final.length + 2 || negationDropped) &&
+        (corroborated.startsWith(final) || corroborated.endsWith(final))) {
+      // Only recover a corroborated edge of the *same* hypothesis. A different
+      // final (new words, changed digits, etc.) keeps its authoritative correction.
+      var count = 0
+      val end = draft.indexOfFirst { it.isLetterOrDigit() && ++count == corroborated.length }
+      if (end >= 0) return draft.substring(0, end + 1)
+    }
+    return text
   }
   fun cancel() {
     overlappingSources.clear()
@@ -102,19 +118,19 @@ class VoiceAlarmNativeRecovery {
   enum class LocalReason { PLAYBACK_EXIT, SERVICE_UNAVAILABLE, NETWORK, MISSED_SPEECH }
   var localReason: LocalReason? = null
     private set
-  private var localFailed = false
+  private var localRetryAt = 0L
   private var networkErrorsSinceResult = 0
   private var emptyMusicTurns = 0
 
-  fun useBundled(reason: LocalReason): Boolean {
-    if (localFailed) return false
+  fun useBundled(reason: LocalReason, now: Long = 0L): Boolean {
+    if (now < localRetryAt) return false
     localReason = reason
     return true
   }
-  fun bundledUnavailable() { localReason = null; localFailed = true }
+  fun bundledUnavailable(retryAt: Long = Long.MAX_VALUE) { localReason = null; localRetryAt = retryAt }
 
   fun fallbackFor(failure: Failure, spoken: Boolean, localEngineAvailable: Boolean,
-                  expectedSpeech: Boolean, unusableMusicTurn: Boolean = false): LocalReason? {
+                  expectedSpeech: Boolean, unusableMusicTurn: Boolean = false, requested: Boolean = false): LocalReason? {
     emptyMusicTurns = if (unusableMusicTurn && failure == Failure.NO_MATCH) emptyMusicTurns + 1 else 0
     if (failure == Failure.NETWORK) networkErrorsSinceResult++
     return when {
@@ -122,6 +138,7 @@ class VoiceAlarmNativeRecovery {
       failure == Failure.LANGUAGE -> LocalReason.SERVICE_UNAVAILABLE
       spoken && failure in setOf(Failure.NO_MATCH, Failure.NETWORK, Failure.BUSY, Failure.OTHER) -> LocalReason.PLAYBACK_EXIT
       failure == Failure.NETWORK && networkErrorsSinceResult >= 2 && (!localEngineAvailable || triedOnDevice) -> LocalReason.NETWORK
+      requested && failure == Failure.NO_MATCH && unusableMusicTurn && networkErrorsSinceResult > 0 -> LocalReason.MISSED_SPEECH
       failure == Failure.NO_MATCH && (emptyMusicTurns >= 3 || (expectedSpeech && missedSpeech >= 2)) -> LocalReason.MISSED_SPEECH
       else -> null
     }

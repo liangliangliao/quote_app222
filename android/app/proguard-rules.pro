@@ -76,5 +76,9 @@
 
 # Vosk binds its C entry points by name through JNA.
 -keep class org.vosk.LibVosk { *; }
+# JNA NativeMappedConverter instantiates PointerType arguments by reflection.
+-keepclassmembers class org.vosk.** extends com.sun.jna.PointerType {
+    public <init>();
+}
 -keep class com.sun.jna.** { *; }
 -dontwarn java.awt.**

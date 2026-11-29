@@ -123,7 +123,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
   double _speechCompleteSilenceMs = 1400;
   double _speechPossiblyCompleteSilenceMs = 1000;
   double _speechMinUtteranceMs = 1400;
-  double _speechFinalCommitDelayMs = 2800;
+  double _continuationSilenceMs = 10000;
   double _speechPartialFallbackDelayMs = 5200;
   double _speechSemanticExtraWaitMs = 0;
   double _speechStableTextMs = 750;
@@ -317,7 +317,10 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
       _speechCompleteSilenceMs = (endpointing['completeSilenceMs'] as num?)?.toDouble() ?? 1400;
       _speechPossiblyCompleteSilenceMs = (endpointing['possiblyCompleteSilenceMs'] as num?)?.toDouble() ?? 1000;
       _speechMinUtteranceMs = (endpointing['minUtteranceMs'] as num?)?.toDouble() ?? 1400;
-      _speechFinalCommitDelayMs = (endpointing['finalCommitDelayMs'] as num?)?.toDouble() ?? 2800;
+      final oldCommit = (endpointing['finalCommitDelayMs'] as num?)?.toDouble() ?? 0;
+      final presetWait = const {'fast': 5000.0, 'complete': 12000.0, 'long': 18000.0}[_speechPreset] ?? 10000.0;
+      _continuationSilenceMs = ((endpointing['continuationSilenceMs'] as num?)?.toDouble() ??
+          (oldCommit >= 5000 ? oldCommit : presetWait)).clamp(3000.0, 30000.0).toDouble();
       _speechPartialFallbackDelayMs = (endpointing['partialFallbackDelayMs'] as num?)?.toDouble() ?? 5200;
       _speechSemanticExtraWaitMs = (endpointing['semanticExtraWaitMs'] as num?)?.toDouble() ?? 0;
       _speechStableTextMs = (endpointing['stableTextMs'] as num?)?.toDouble() ?? 750;
@@ -588,7 +591,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
           _speechCompleteSilenceMs = 900;
           _speechPossiblyCompleteSilenceMs = 700;
           _speechMinUtteranceMs = 500;
-          _speechFinalCommitDelayMs = 900;
+          _continuationSilenceMs = 5000;
           _speechPartialFallbackDelayMs = 1800;
           _speechSemanticExtraWaitMs = 0;
           _speechStableTextMs = 500;
@@ -600,7 +603,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
           _speechCompleteSilenceMs = 2200;
           _speechPossiblyCompleteSilenceMs = 1500;
           _speechMinUtteranceMs = 800;
-          _speechFinalCommitDelayMs = 2100;
+          _continuationSilenceMs = 12000;
           _speechPartialFallbackDelayMs = 3600;
           _speechSemanticExtraWaitMs = 0;
           _speechStableTextMs = 1000;
@@ -612,7 +615,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
           _speechCompleteSilenceMs = 3200;
           _speechPossiblyCompleteSilenceMs = 2200;
           _speechMinUtteranceMs = 1000;
-          _speechFinalCommitDelayMs = 3200;
+          _continuationSilenceMs = 18000;
           _speechPartialFallbackDelayMs = 5200;
           _speechSemanticExtraWaitMs = 0;
           _speechStableTextMs = 1400;
@@ -625,7 +628,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
           _speechCompleteSilenceMs = 1400;
           _speechPossiblyCompleteSilenceMs = 1000;
           _speechMinUtteranceMs = 600;
-          _speechFinalCommitDelayMs = 1300;
+          _continuationSilenceMs = 10000;
           _speechPartialFallbackDelayMs = 2600;
           _speechSemanticExtraWaitMs = 0;
           _speechStableTextMs = 750;
@@ -640,14 +643,14 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
     final complete = _speechCompleteSilenceMs.round();
     final possibly = _speechPossiblyCompleteSilenceMs.round().clamp(500, complete - 100).toInt();
     final minUtterance = _speechMinUtteranceMs.round();
-    final commit = _speechFinalCommitDelayMs.round();
+    final commit = _continuationSilenceMs.round();
     return {
       'preset': _speechPreset,
       'completeSilenceMs': complete,
       'possiblyCompleteSilenceMs': possibly,
       'minUtteranceMs': minUtterance,
-      'finalCommitDelayMs': commit,
-      'partialFallbackDelayMs': _speechPartialFallbackDelayMs.round().clamp(commit, 10000).toInt(),
+      'continuationSilenceMs': commit,
+      'partialFallbackDelayMs': _speechPartialFallbackDelayMs.round().clamp(1800, 10000).toInt(),
       'semanticExtraWaitMs': _speechSemanticExtraWaitMs.round(),
       'stableTextMs': _speechStableTextMs.round().clamp(300, 3000).toInt(),
       'maxUtteranceMs': _speechMaxUtteranceMs.round().clamp(8000, 60000).toInt(),
@@ -1438,7 +1441,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
                       ),
                       const Text('实时模式的自动提交不再依赖“语义完整度猜测”；系统只看听写文本是否停止变化、麦克风是否进入稳定静音。', style: TextStyle(color: Colors.black54)),
                       const SizedBox(height: 8),
-                      Text('自动提交静音 ${(_speechCompleteSilenceMs / 1000).toStringAsFixed(1)} 秒'),
+                      Text('识别器分段静音 ${(_speechCompleteSilenceMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _speechCompleteSilenceMs, min: 700, max: 6000, divisions: 53, onChanged: (value) => setState(() {
                         _speechCompleteSilenceMs = value;
                         if (_speechPossiblyCompleteSilenceMs >= _speechCompleteSilenceMs) {
@@ -1447,21 +1450,19 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
                       })),
                       Text('候选静音阈值 ${(_speechPossiblyCompleteSilenceMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _speechPossiblyCompleteSilenceMs.clamp(500, (_speechCompleteSilenceMs - 100).clamp(500, 5000)).toDouble(), min: 500, max: (_speechCompleteSilenceMs - 100).clamp(500, 5000).toDouble(), divisions: 45, onChanged: (value) => setState(() => _speechPossiblyCompleteSilenceMs = value)),
-                      Text('AI 提交等待 ${(_speechFinalCommitDelayMs / 1000).toStringAsFixed(1)} 秒'),
-                      Slider(value: _speechFinalCommitDelayMs, min: 800, max: 8000, divisions: 72, onChanged: (value) => setState(() {
-                        _speechFinalCommitDelayMs = value;
-                        if (_speechPartialFallbackDelayMs < _speechFinalCommitDelayMs) _speechPartialFallbackDelayMs = _speechFinalCommitDelayMs;
-                      })),
+                      Text('停顿多久后发送给 AI：${(_continuationSilenceMs / 1000).toStringAsFixed(1)} 秒'),
+                      Slider(value: _continuationSilenceMs, min: 3000, max: 30000, divisions: 54,
+                        onChanged: (value) => setState(() => _continuationSilenceMs = value)),
                       Text('文本稳定等待 ${(_speechStableTextMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _speechStableTextMs, min: 300, max: 3000, divisions: 27, onChanged: (value) => setState(() => _speechStableTextMs = value)),
                       Text('Partial 兜底等待 ${(_speechPartialFallbackDelayMs / 1000).toStringAsFixed(1)} 秒'),
-                      Slider(value: _speechPartialFallbackDelayMs.clamp(_speechFinalCommitDelayMs, 10000).toDouble(), min: _speechFinalCommitDelayMs, max: 10000, divisions: 80, onChanged: (value) => setState(() => _speechPartialFallbackDelayMs = value)),
+                      Slider(value: _speechPartialFallbackDelayMs.clamp(1800, 10000).toDouble(), min: 1800, max: 10000, divisions: 80, onChanged: (value) => setState(() => _speechPartialFallbackDelayMs = value)),
                       Text('最短说话时长 ${(_speechMinUtteranceMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _speechMinUtteranceMs, min: 500, max: 6000, divisions: 55, onChanged: (value) => setState(() => _speechMinUtteranceMs = value)),
                       Text('单段最长等待 ${(_speechMaxUtteranceMs / 1000).round()} 秒'),
                       Slider(value: _speechMaxUtteranceMs, min: 8000, max: 60000, divisions: 52, onChanged: (value) => setState(() => _speechMaxUtteranceMs = value)),
                       const Text('极短噪声过滤：1～2 个无意义语气词会被忽略，正常短句不会被字数拦截。', style: TextStyle(color: Colors.black54)),
-                      const Text('转写后留至少 5 秒给你继续说，6 字以内至少等 6 秒。可以调长「AI 提交等待」。关闭闹钟等明确指令会立即处理。', style: TextStyle(color: Colors.black54)),
+                      const Text('停顿期间可以接着说。后半句还在转写时会继续等；关闭闹钟等明确指令会立即处理。', style: TextStyle(color: Colors.black54)),
                     ]),
                   ),
                 ),

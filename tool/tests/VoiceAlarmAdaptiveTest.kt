@@ -27,14 +27,21 @@ fun main() {
           }
           else -> error("unexpected recognition request")
         }
-      }, merge = String::plus)
+      }, merge = String::plus, recoverEmpty = { error("unexpected empty reply") })
     check(requests == 2 && text == "明天早上几点起床")
   }
   scenario("iFlytek cannot label an untranscribed suffix as a complete result") {
     rejects {
       VoiceAlarmIflytekRecovery.finish(ByteArray(705920), VoiceAlarmIflytekRecovery.Result("早上", 536320),
-        transcribe = { VoiceAlarmIflytekRecovery.Result("早上", 12800) }, merge = String::plus)
+        transcribe = { VoiceAlarmIflytekRecovery.Result("早上", 12800) }, merge = String::plus, recoverEmpty = { error("unexpected empty reply") })
     }
+  }
+  scenario("empty final on acknowledged iFlytek tail replays just the uncovered audio") {
+    val pcm = ByteArray(64000) { (it % 113).toByte() }
+    val result = VoiceAlarmIflytekRecovery.finish(pcm, VoiceAlarmIflytekRecovery.Result("请问", 32000),
+      transcribe = { VoiceAlarmIflytekRecovery.Result("", it.size) }, merge = String::plus,
+      recoverEmpty = { check(it.contentEquals(pcm.copyOfRange(32000, 64000))); "明天会下雨吗" })
+    check(result == "请问明天会下雨吗")
   }
   scenario("Microsoft speech distinguishes a normal no-match from a failed service") {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -203,22 +210,18 @@ fun main() {
     check(stream.outcome(false, 3200, 3200, null) == "missing_final")
     check(stream.outcome(false, 0, 0, "open_failed", speechExpected = false) == "open_failed")
   }
-  scenario("idle frames with a real signal never restart the iFlytek microphone") {
-    val recovery = VoiceAlarmIflytekInputRecovery()
-    repeat(5) { check(recovery.observe(digitalSilence = false, alreadyQuiet = false) == null) }
-    check(recovery.observe(digitalSilence = true, alreadyQuiet = false) ==
-      VoiceAlarmIflytekInputRecovery.Action.QUIET_RETRY)
-    check(recovery.useRawMic)
-    repeat(5) { check(recovery.observe(digitalSilence = true, alreadyQuiet = false) == null) }
-  }
-  scenario("PCM frames effectively at zero can reopen an already-quiet microphone without rearming the alarm") {
-    val recovery = VoiceAlarmIflytekInputRecovery()
-    check(!VoiceAlarmIflytekInputRecovery.hasDigitalSilence(38399L, 0))
+  scenario("zero input during TTS really rotates the mic without rearming playback or looping rapidly") {
+    val input = VoiceAlarmIflytekInputRecovery()
+    check(!input.rotate(1000, 38399))
     check(!VoiceAlarmIflytekInputRecovery.hasDigitalSilence(38400L, 3))
-    check(VoiceAlarmIflytekInputRecovery.hasDigitalSilence(38400L, 2))
-    check(recovery.observe(digitalSilence = true, alreadyQuiet = true) ==
-      VoiceAlarmIflytekInputRecovery.Action.REOPEN_QUIET_INPUT)
-    check(recovery.useRawMic)
+    check(input.rotate(1200, 38400) && input.profile == VoiceAlarmIflytekInputRecovery.Profile.RAW)
+    check(!input.rotate(2400, 38400))
+    check(input.rotate(4800, 38400) && input.profile == VoiceAlarmIflytekInputRecovery.Profile.COMMUNICATION)
+    repeat(30) { check(!input.rotate(6000L + it * 1200L, 38400)) }
+  }
+  scenario("healthy queued wake audio takes priority over an earlier zero window") {
+    val input = VoiceAlarmIflytekInputRecovery()
+    check(!input.rotate(5000, 0) && input.profile == VoiceAlarmIflytekInputRecovery.Profile.RECOGNITION)
   }
   scenario("iFlytek keeps regular packet timing and catches up a queued microphone without a burst") {
     val audio = VoiceAlarmIflytekAudio()
@@ -465,6 +468,30 @@ fun main() {
     check(turn.finish() == "虚构的完整问题")
     check(turn.finish("迟到的最终结果") == null)
     check(VoiceAlarmNativeTurn.bestCandidate(listOf("", " 首个可用结果 ", "另一个")) == "首个可用结果")
+  }
+  scenario("clipped Android finals retain corroborated words only on clean audio") {
+    fun finish(first: String, second: String, final: String, quiet: Boolean): String? {
+      val turn = VoiceAlarmNativeTurn(); turn.begin(); turn.ready()
+      turn.partial(first, 100L); turn.partial(second, 400L); turn.endSpeech()
+      return turn.finish(final, quiet)
+    }
+    val whole = "请帮我看看明天上海的天气"
+    check(finish(whole, whole, "上海的天气", true) == whole)
+    check(finish("别关闭闹钟", "别关闭闹钟", "关闭闹钟", true) == "别关闭闹钟")
+    check(finish(whole, whole, "请帮我看看", true) == whole)
+    check(finish(whole, whole, "上海的天气", false) == "上海的天气")
+    check(finish(whole, whole, "请帮我看看北京的天气", true) == "请帮我看看北京的天气")
+    check(finish("早上好", whole, "上海的天气", true) == "上海的天气")
+  }
+  scenario("network timeout followed by an empty requested turn hands off, and transient mic contention can recover") {
+    val p = VoiceAlarmNativeRecovery()
+    p.fallbackFor(VoiceAlarmNativeRecovery.Failure.NETWORK, false, false, false)
+    val reason = p.fallbackFor(VoiceAlarmNativeRecovery.Failure.NO_MATCH, false, false, false,
+      unusableMusicTurn = true, requested = true)!!
+    check(p.useBundled(reason, 1000))
+    p.bundledUnavailable(17000)
+    check(!p.useBundled(reason, 16000))
+    check(p.useBundled(reason, 17000))
   }
   scenario("native endpoint retains a stable draft and resets stability on a correction") {
     val turn = VoiceAlarmNativeTurn()

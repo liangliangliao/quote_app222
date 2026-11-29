@@ -13,34 +13,69 @@ object VoiceAlarmSpeechPolicy {
   // A recognizer can finalize a sentence while the person is still thinking.
   class TranscriptCommit {
     private var deadline = 0L
-    private var hardDeadline = 0L
+    private var silenceMs = 0L
+    private var lastOpaqueTurn: Long? = null
+    var needsReview = false
+      private set
     var manuallySubmitted = false
       private set
 
-    fun accept(fragment: String, configuredMs: Long, now: Long, manual: Boolean): Long {
+    fun accept(configuredMs: Long, now: Long, manual: Boolean): Long {
       manuallySubmitted = manual
-      val delay = if (manual) 250L else maxOf(configuredMs, if (normalized(fragment).length <= 6) 6000L else 5000L)
-      deadline = now + delay
-      hardDeadline = deadline + if (manual) 0L else 5000L
-      return delay
+      needsReview = false
+      lastOpaqueTurn = null
+      silenceMs = if (manual) 250L else configuredMs.coerceIn(3000L, 30000L)
+      deadline = now + silenceMs
+      return silenceMs
     }
 
+    fun progress(now: Long) {
+      if (deadline != 0L && !manuallySubmitted) deadline = maxOf(deadline, now + silenceMs)
+    }
+
+    fun incomplete() { if (deadline != 0L && !manuallySubmitted) needsReview = true }
     fun remaining(now: Long) = deadline - now
 
-    fun nextCheckDelay(now: Long, stillTranscribing: Boolean): Long {
+    // A final-only Android service may emit neither RMS nor partials. At the silence
+    // deadline let that particular in-flight request report its result once. An idle
+    // successor with no speech evidence does not keep the preceding sentence forever.
+    fun nextCheckDelay(now: Long, stillTranscribing: Boolean, opaqueTurn: Long? = null): Long {
+      if (needsReview) return -1L
       if (now < deadline) return deadline - now
-      return if (stillTranscribing && now < hardDeadline) minOf(350L, hardDeadline - now) else 0L
+      if (manuallySubmitted) return 0L
+      if (stillTranscribing) return 300L
+      if (opaqueTurn != null && (lastOpaqueTurn == null || lastOpaqueTurn == opaqueTurn)) {
+        lastOpaqueTurn = opaqueTurn
+        return 300L
+      }
+      return 0L
     }
 
     fun waitThrough(at: Long) {
-      if (!manuallySubmitted) deadline = maxOf(deadline, minOf(at, hardDeadline))
+      if (deadline != 0L && !manuallySubmitted) deadline = maxOf(deadline, at)
     }
 
     fun reset() {
       deadline = 0L
-      hardDeadline = 0L
+      lastOpaqueTurn = null
+      needsReview = false
       manuallySubmitted = false
     }
+  }
+
+  // These segments come from separate acoustic endpoints. Identical words at the
+  // boundary may have been spoken twice. Only provider-specific overlapping PCM
+  // recovery may deduplicate text.
+  fun appendSegment(previous: String, next: String): String {
+    if (previous.isEmpty()) return next
+    if (next.isEmpty()) return previous
+    val space = listOf(previous.last(), next.first()).all { it.code < 128 && it.isLetterOrDigit() }
+    return if (space) "$previous $next" else previous + next
+  }
+
+  fun continuationMs(configured: Long?, legacy: Long, preset: String): Long {
+    val default = when (preset) { "fast" -> 5000L; "complete" -> 12000L; "long" -> 18000L; else -> 10000L }
+    return (configured ?: legacy.takeIf { it >= 5000L } ?: default).coerceIn(3000L, 30000L)
   }
 
   /** Release the music on silence, even while the service is still transcribing. */

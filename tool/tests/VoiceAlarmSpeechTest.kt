@@ -12,24 +12,46 @@ fun main() {
     passed++
     println("PASS $name")
   }
-  scenario("automatic AI submission waits for continuation across recognized segments") {
+  scenario("a pause and a slow second final produce a single complete request") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
-    check(commit.accept("我想问", 2800L, now = 1000L, manual = false) == 6000L)
-    check(commit.remaining(5000L) == 2000L)
-    check(commit.accept("上海周末会不会下雨", 2800L, now = 5000L, manual = false) == 5000L)
-    check(commit.remaining(9999L) == 1L)
-    check(commit.remaining(10000L) == 0L)
-    check(commit.nextCheckDelay(10000L, stillTranscribing = false) == 0L)
-    check(commit.nextCheckDelay(10000L, stillTranscribing = true) == 350L)
-    commit.waitThrough(17000L)
-    check(commit.remaining(10000L) == 5000L)
-    check(commit.nextCheckDelay(15000L, stillTranscribing = true) == 0L)
-    check(commit.accept("谢谢", 7500L, now = 17000L, manual = false) == 7500L)
-    check(commit.accept("提交录音", 7500L, now = 18000L, manual = true) == 250L)
-    commit.waitThrough(25000L)
-    check(commit.manuallySubmitted && commit.remaining(18250L) == 0L)
+    commit.accept(10000L, 1000L, false)
+    check(commit.nextCheckDelay(8500L, false) > 0L)
+    commit.progress(9000L)
+    check(commit.nextCheckDelay(18000L, false) > 0L)
+    check(commit.nextCheckDelay(34000L, true) > 0L)
+    commit.accept(10000L, 35000L, false)
+    check(commit.nextCheckDelay(44999L, false) == 1L)
+    check(commit.nextCheckDelay(45000L, false) == 0L)
+  }
+  scenario("an Android service without levels gets one final-only session to complete") {
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    commit.accept(5000L, 1000L, false)
+    check(commit.nextCheckDelay(6000L, false, 9L) > 0L)
+    check(commit.nextCheckDelay(10000L, false, 9L) > 0L)
+    check(commit.nextCheckDelay(10100L, false, 10L) == 0L)
+  }
+  scenario("an unresolved second segment cannot submit the prefix even after a long timeout") {
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    commit.accept(10000L, 0L, false)
+    commit.incomplete()
+    check(commit.nextCheckDelay(90000L, false) < 0L)
+    commit.accept(10000L, 91000L, false)
+    check(commit.nextCheckDelay(101000L, false) == 0L)
+    commit.accept(10000L, 110000L, true)
+    commit.waitThrough(150000L)
+    check(commit.manuallySubmitted && commit.nextCheckDelay(110250L, true) == 0L)
     commit.reset()
-    check(!commit.manuallySubmitted && commit.remaining(18250L) < 0L)
+    check(!commit.needsReview && !commit.manuallySubmitted)
+  }
+  scenario("separate final segments preserve repeated words and punctuation") {
+    check(VoiceAlarmSpeechPolicy.appendSegment("请确认明天", "明天六点出发。") == "请确认明天明天六点出发。")
+    check(VoiceAlarmSpeechPolicy.appendSegment("谢谢", "谢谢") == "谢谢谢谢")
+    check(VoiceAlarmSpeechPolicy.appendSegment("one", "two") == "one two")
+  }
+  scenario("old missed-silence presets migrate and explicit pauses keep their value") {
+    check(VoiceAlarmSpeechPolicy.continuationMs(null, 2800L, "balanced") == 10000L)
+    check(VoiceAlarmSpeechPolicy.continuationMs(null, 7500L, "balanced") == 7500L)
+    check(VoiceAlarmSpeechPolicy.continuationMs(27500L, 800L, "fast") == 27500L)
   }
   scenario("quiet speech can start without high-volume endpoint frames") {
     val voice = VoiceAlarmSpeechPolicy.isVoice(160, 520, 45, 325, 65, 24.0)

@@ -1,6 +1,11 @@
 name: Reminder Android background probe
 on:
   workflow_dispatch:
+    inputs:
+      voice_only:
+        description: Run the offline voice alarm audio scenarios only
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/reminder_emulator_ci.yml'
@@ -47,14 +52,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify killed-process and reboot delivery
+      - name: Verify Android reminder scenarios
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tool/reminder_emulator_probe.sh
+          script: bash tool/reminder_emulator_probe.sh ${{ inputs.voice_only && 'voice_audio' || 'all' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

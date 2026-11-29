@@ -40,7 +40,56 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     check(wakeAtMs(mixed, reference).single() in 2000..5400) { "user wake not detected during playback" }
   }
 
+  // The device log had a live recorder returning exactly 38,400 zero bytes per
+  // window. Drive the same input policy, then say the wake word only once on
+  // the replacement source while the same reminder is still playing.
+  val inputHealth = VoiceAlarmIflytekInputRecovery()
+  VoiceAlarmOfflineSpeech.decode(app, wakeOnly = true) { recognizer ->
+    val wakeDetector = VoiceAlarmWakeDecoder(recognizer)
+    val stamp = VoiceAlarmFrameStamp(1, 1, "voice", playback = reference)
+    var sequence = 0L
+    fun feed(pcm: ByteArray): Int {
+      var hits = 0
+      for (i in pcm.indices step 640) {
+        val frame = pcm.copyOfRange(i, minOf(i + 640, pcm.size))
+        if (wakeDetector.accept(frame, stamp, ++sequence)) hits++
+      }
+      return hits
+    }
+    check(feed(ByteArray(38400)) == 0)
+    check(inputHealth.rotate(1200, 38400) && inputHealth.profile == VoiceAlarmIflytekInputRecovery.Profile.RAW)
+    check(feed(mixed + silence) == 1) { "single wake after zero input was lost" }
+  }
+
+  val pausedSpeech = audio("direct") + ByteArray(7 * 32000) + audio("weather")
+  val recovered = VoiceAlarmOfflineSpeech.transcribe(app, pausedSpeech)
+  check(recovered == "请问现在几点了明天会下雨吗") { "retained PCM lost part of the user turn: $recovered" }
   VoiceAlarmOfflineSpeech.decode(app) { recognizer ->
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    val submitted = mutableListOf<String>()
+    var pending = ""
+    val input = pausedSpeech + ByteArray(14 * 32000)
+    for (i in input.indices step 640) {
+      val frame = input.copyOfRange(i, minOf(i + 640, input.size))
+      val ms = i.toLong() / 32
+      val final = recognizer.acceptWaveForm(frame, frame.size)
+      if (final) {
+        val text = VoiceAlarmOfflineSpeech.text(recognizer.result, true)
+        if (text.isNotBlank()) {
+          pending = VoiceAlarmSpeechPolicy.appendSegment(pending, text)
+          commit.accept(10000L, ms, false)
+        }
+      } else if (ms % 200L == 0L && VoiceAlarmOfflineSpeech.text(recognizer.partialResult, false).isNotBlank()) {
+        commit.progress(ms)
+      }
+      if (pending.isNotBlank() && commit.nextCheckDelay(ms, false) == 0L) {
+        submitted.add(pending)
+        pending = ""
+        commit.reset()
+      }
+    }
+    check(submitted == listOf(recovered)) { "7s pause produced partial or duplicate submissions: $submitted" }
+
     fun transcript(name: String): String {
       recognizer.reset()
       val input = audio(name) + silence
@@ -90,6 +139,7 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
       it.startsWith("请问") && it.contains("几点") && it.length <= 12 && route(it) == VoiceAlarmConversationGate.Route.SEND
     } == true) { "mixed audio did not yield one user-only question: $finals" }
     outcome = "voice_audio wake, quoted wake, silence, stop and direct speech passed; " +
+      "single wake after zero input; 7s pause, one submission: $recovered; " +
       "simulated interruption after ${pausedAt - 2000}ms, admitted only: ${finals.single()}"
   }
   return outcome

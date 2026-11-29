@@ -33,6 +33,7 @@ await_pair() {
 }
 
 seed voice_audio
+if [[ ${1:-all} == voice_audio ]]; then exit 0; fi
 seed kill
 adb shell input keyevent 223
 adb shell am kill "$task_package"

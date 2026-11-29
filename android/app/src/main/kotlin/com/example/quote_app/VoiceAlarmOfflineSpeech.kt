@@ -35,6 +35,26 @@ internal object VoiceAlarmOfflineSpeech {
     } finally { release() }
   }
 
+  /** Decode every retained sample, including all endpoints and the final unfinished segment. */
+  fun transcribe(context: Context, pcm: ByteArray): String {
+    var transcript = ""
+    decode(context) { recognizer ->
+      val frame = ByteArray(3200)
+      var offset = 0
+      while (offset < pcm.size) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val count = minOf(frame.size, pcm.size - offset)
+        pcm.copyInto(frame, 0, offset, offset + count)
+        if (recognizer.acceptWaveForm(frame, count)) {
+          transcript = VoiceAlarmSpeechPolicy.appendSegment(transcript, text(recognizer.result, true))
+        }
+        offset += count
+      }
+      transcript = VoiceAlarmSpeechPolicy.appendSegment(transcript, text(recognizer.finalResult, true))
+    }
+    return transcript
+  }
+
   private fun modelDirectory(context: Context): File {
     val root = context.createDeviceProtectedStorageContext().noBackupFilesDir
     val target = File(root, MODEL)
@@ -71,10 +91,10 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
                                      private val onWake: (VoiceAlarmFrameStamp) -> Unit,
                                      private val onError: (Throwable) -> Unit) : AutoCloseable {
   private data class Audio(val pcm: ByteArray, val stamp: VoiceAlarmFrameStamp, val sequence: Long)
-  private val frames = ArrayBlockingQueue<Audio>(100)
+  private val frames = ArrayBlockingQueue<Audio>(600) // 12 s for the cold model load on slower phones
   private var sequence = 0L
   @Volatile private var stopped = false
-  private var worker: Thread? = null
+  private val worker = Thread(::run, "voice-alarm-local-wake").apply { isDaemon = true; start() }
 
   // Called by the sole microphone reader with an immutable frame. Never block the recorder.
   @Synchronized fun offer(pcm: ByteArray, before: VoiceAlarmFrameStamp, after: VoiceAlarmFrameStamp) {
@@ -83,7 +103,6 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
         before.windowId != after.windowId || after.playback.active.isEmpty()) return
     val frame = Audio(pcm, after, number)
     if (!frames.offer(frame)) { frames.clear(); frames.offer(frame) }
-    if (worker == null) worker = Thread(::run, "voice-alarm-local-wake").apply { isDaemon = true; start() }
   }
 
   private fun run() {
@@ -102,7 +121,7 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
     finally { stopped = true; frames.clear() }
   }
 
-  @Synchronized override fun close() { stopped = true; frames.clear(); worker?.interrupt() }
+  @Synchronized override fun close() { stopped = true; frames.clear(); worker.interrupt() }
 }
 
 internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer) {

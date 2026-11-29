@@ -84,7 +84,7 @@ fun main() {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
     mix.setSpeaking(user, owner, capture.frame(1000L, voice = true, recognizedVoice = false))
     check(mix.gain(.4f) == 0f)
-    commit.accept("等一下", 2800L, now = 1600L, manual = false)
+    commit.accept(10000L, now = 1600L, manual = false)
     check(capture.frame(1600L, voice = false, recognizedVoice = false))
     mix.setSpeaking(user, owner, capture.frame(2250L, voice = false, recognizedVoice = false))
     check(mix.gain(.4f) == .4f)

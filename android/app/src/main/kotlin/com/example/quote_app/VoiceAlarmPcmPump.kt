@@ -17,6 +17,8 @@ class VoiceAlarmPcmPump(
   private var pending: Frame? = null
   @Volatile private var active = true
   @Volatile private var failure: IOException? = null
+  @Volatile var consecutiveSilentBytes = 0L
+    private set
   private val worker = Thread {
     try {
       while (active) {
@@ -28,6 +30,11 @@ class VoiceAlarmPcmPump(
         if (count < 0) throw IOException("麦克风读取失败（$count），请检查麦克风占用或权限")
         if (count == 0) { Thread.sleep(10); continue }
         val pcm = if (count == frame.size) frame else frame.copyOf(count)
+        val nearlyZero = (0 until pcm.size - 1 step 2).all { i ->
+          val sample = (pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 255)
+          sample in -2..2
+        }
+        consecutiveSilentBytes = if (nearlyZero) consecutiveSilentBytes + count else 0L
         if (before != null && after != null) observe?.invoke(pcm, before, after)
         if (!frames.offer(Frame(pcm, before, after))) {
           throw IOException("语音服务响应过慢，录音缓冲已满；请稍后重试刚才的话")
