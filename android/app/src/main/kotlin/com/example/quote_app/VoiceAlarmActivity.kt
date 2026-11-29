@@ -219,7 +219,8 @@ class VoiceAlarmActivity : Activity() {
 
   private var batchSubmitButton: Button? = null
   private var batchLastRetryJob: BatchPcmJob? = null
-  @Volatile private var batchAwaitingAiCommit = false
+  @Volatile private var batchUiResults = java.util.concurrent.atomic.AtomicInteger()
+  private val batchAwaitingAiCommit get() = batchUiResults.get() != 0
   @Volatile private var batchManualSubmitRequested = false
   @Volatile private var batchHasSpeech = false
   @Volatile private var batchRecognitionInFlight = false
@@ -483,7 +484,7 @@ class VoiceAlarmActivity : Activity() {
     pendingSpeakText = ""
     pendingSpeakUtteranceId = ""
     aiBusy = false
-    batchAwaitingAiCommit = false
+    batchUiResults = java.util.concurrent.atomic.AtomicInteger()
     batchRecognitionInFlight = false
     batchSubmitInProgress = false
     batchPcmQueue.clear()
@@ -1213,7 +1214,7 @@ class VoiceAlarmActivity : Activity() {
     batchLastSpeechAt = 0L
     batchLastKnownStatus = ""
     batchLastRetryJob = null
-    batchAwaitingAiCommit = false
+    batchUiResults = java.util.concurrent.atomic.AtomicInteger()
     runOnUiThread {
       updateBatchSubmitButton(false)
       updateBatchRetryButton(false)
@@ -2094,7 +2095,8 @@ class VoiceAlarmActivity : Activity() {
     batchLastSpeechAt = 0L
     batchLastKnownStatus = ""
     batchLastRetryJob = null
-    batchAwaitingAiCommit = false
+    val pendingResults = java.util.concurrent.atomic.AtomicInteger()
+    batchUiResults = pendingResults
     logVoice("batch.start", "Non-realtime STT started", mapOf("provider" to provider, "pipeline" to batchChatPipelineVersion, "summary" to batchChatPipelineSummary, "logPath" to VoiceAlarmDebugLog.latestLogPath(this)))
     runOnUiThread {
       updateBatchSubmitButton(false)
@@ -2259,24 +2261,29 @@ class VoiceAlarmActivity : Activity() {
           break
         }
         if (lastError.isBlank() || autoEmptyRecognitionError) cloudSttSuccess(session)
-        batchAwaitingAiCommit = text.isNotBlank()
+        // A stale or echo-only result must release its own pending delivery.
+        // Session-local ownership also keeps an old callback from clearing a new one.
+        pendingResults.incrementAndGet()
         batchRecognitionInFlight = false
         val stillSubmitting = batchPcmQueue.isNotEmpty()
         batchSubmitInProgress = stillSubmitting
         runOnUiThread { updateBatchSubmitButton(stillSubmitting) }
-        if (text.isNotBlank() && !destroyed && cloudSttActive && cloudSttSession == session) {
-          batchLastRetryJob = null
-          batchAwaitingAiCommit = true
+        if (text.isNotBlank()) {
           runOnUiThread {
-            if (destroyed || cloudSttSession != session) return@runOnUiThread
-            updateBatchRetryButton(false)
-            onSpeechChunk(text, finalChunk = true, evidence = job.evidence, submittedManually = job.submittedManually)
+            try {
+              if (destroyed || cloudSttSession != session) return@runOnUiThread
+              batchLastRetryJob = null
+              updateBatchRetryButton(false)
+              onSpeechChunk(text, finalChunk = true, evidence = job.evidence, submittedManually = job.submittedManually)
+            } finally { pendingResults.decrementAndGet() }
           }
-        } else if (!destroyed && cloudSttActive && cloudSttSession == session) {
-          batchAwaitingAiCommit = false
-          batchLastRetryJob = job
-          runOnUiThread { updateBatchRetryButton(true) }
+        } else {
           runOnUiThread {
+            pendingResults.decrementAndGet()
+            if (destroyed || cloudSttSession != session || !job.evidence.belongsTo(captureWindowId)) return@runOnUiThread
+            batchLastRetryJob = job
+            updateBatchRetryButton(true)
+            if (job.evidence.quietSpeech || job.submittedManually) holdIncompleteSpeech()
             val seconds = String.format(Locale.CHINA, "%.1f", job.durationMs / 1000.0)
             val audioSeconds = String.format(Locale.CHINA, "%.1f", (if (job.originalPcm.isNotEmpty()) job.originalPcm.size else job.pcm.size) / (16000.0 * 2.0))
             val audioInfo = "音频 ${audioSeconds} 秒，peak=${job.peak}，rms=${job.rms}"
@@ -4560,7 +4567,6 @@ class VoiceAlarmActivity : Activity() {
       "mixCause" to evidence.mixCause, "armed" to armed, "quietSpeech" to evidence.quietSpeech,
       "nearEndSpeech" to evidence.nearEndSpeech, "spokenPlayback" to evidence.spokenPlayback, "playbackOverlap" to playbackOverlap?.name,
       "retryReason" to decision.retryReason?.name, "removedPlaybackLead" to (raw != text), "chars" to text.length, "final" to finalChunk, "pipeline" to batchChatPipelineVersion))
-    batchAwaitingAiCommit = false
     when (decision.route) {
       VoiceAlarmConversationGate.Route.ECHO, VoiceAlarmConversationGate.Route.DRAFT, VoiceAlarmConversationGate.Route.IGNORE -> return
       VoiceAlarmConversationGate.Route.REVIEW -> {
@@ -4691,7 +4697,6 @@ class VoiceAlarmActivity : Activity() {
       recoverStuckPlaybackStateIfNeeded()
       val merged = speechBuffer.toString().trim()
       if (merged.isBlank()) {
-        batchAwaitingAiCommit = false
         quietNativeContinuation(false)
         speechCommit.reset()
         listenAgain(300)
@@ -4710,7 +4715,6 @@ class VoiceAlarmActivity : Activity() {
       logVoice("stt.commit.ready", "submit accepted speech", mapOf("chars" to merged.length,
         "manual" to speechCommit.manuallySubmitted, "recognitionStillActive" to transcribing))
       speechBuffer.clear()
-      batchAwaitingAiCommit = false
       quietNativeContinuation(false)
       speechCommit.reset()
       handleSpeech(merged)
