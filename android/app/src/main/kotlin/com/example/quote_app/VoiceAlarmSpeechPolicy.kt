@@ -15,6 +15,7 @@ object VoiceAlarmSpeechPolicy {
     private var deadline = 0L
     private var silenceMs = 0L
     private var lastOpaqueTurn: Long? = null
+    private var onsetUntil: Long? = null
     private var unfinishedSegment = ""
     var needsReview = false
       private set
@@ -40,6 +41,7 @@ object VoiceAlarmSpeechPolicy {
       needsReview = false
       unfinishedSegment = ""
       lastOpaqueTurn = null
+      onsetUntil = null
       silenceMs = if (manual) 250L else configuredMs.coerceIn(3000L, 30000L)
       deadline = now + silenceMs
       return silenceMs
@@ -60,11 +62,18 @@ object VoiceAlarmSpeechPolicy {
     // A final-only Android service may emit neither RMS nor partials. At the silence
     // deadline let that particular in-flight request report its result once. An idle
     // successor with no speech evidence does not keep the preceding sentence forever.
-    fun nextCheckDelay(now: Long, stillTranscribing: Boolean, opaqueTurn: Long? = null): Long {
+    fun nextCheckDelay(now: Long, stillTranscribing: Boolean, opaqueTurn: Long? = null,
+                       acousticOnset: Boolean = false): Long {
       if (needsReview) return -1L
       if (now < deadline) return deadline - now
       if (manuallySubmitted) return 0L
       if (stillTranscribing) return 300L
+      // Give a newly started word time to produce its first hypothesis. Continuous
+      // energy or repeated empty endpoints cannot renew this grace period.
+      if (acousticOnset) {
+        val until = onsetUntil ?: (now + 2200L).also { onsetUntil = it }
+        if (now < until) return minOf(300L, until - now)
+      }
       if (opaqueTurn != null && (lastOpaqueTurn == null || lastOpaqueTurn == opaqueTurn)) {
         lastOpaqueTurn = opaqueTurn
         return 300L
@@ -79,6 +88,7 @@ object VoiceAlarmSpeechPolicy {
     fun reset() {
       deadline = 0L
       lastOpaqueTurn = null
+      onsetUntil = null
       needsReview = false
       unfinishedSegment = ""
       manuallySubmitted = false

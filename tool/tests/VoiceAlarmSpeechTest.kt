@@ -35,6 +35,9 @@ fun main() {
       check(commit.nextCheckDelay(time, false) == 10000L - time)
     }
     check(commit.nextCheckDelay(10000L, false) == 0L)
+    check(commit.nextCheckDelay(10000L, false, acousticOnset = true) > 0)
+    check(commit.nextCheckDelay(12200L, false, acousticOnset = true) == 0L)
+    check(commit.nextCheckDelay(13000L, true, acousticOnset = true) > 0)
   }
   scenario("an Android service without levels gets one final-only session to complete") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()

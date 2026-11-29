@@ -120,6 +120,37 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     }
     check(submitted == listOf(recovered)) { "7s pause produced partial or duplicate submissions: $submitted" }
 
+    recognizer.reset()
+    val movieInput = audio("movie") + ByteArray(16 * 32000)
+    val movieCommit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    val sent = mutableListOf<String>()
+    var movie = ""
+    var emptyEndpoints = 0
+    for (i in movieInput.indices step 640) {
+      val frame = movieInput.copyOfRange(i, minOf(i + 640, movieInput.size))
+      val ms = i / 32L
+      if (recognizer.acceptWaveForm(frame, frame.size)) {
+        val json = recognizer.result
+        val words = VoiceAlarmOfflineSpeech.text(json, true)
+        if (words.isNotEmpty()) {
+          check(!VoiceAlarmOfflineSpeech.weakFinal(json))
+          movie = movieCommit.append(movie, words)
+          movieCommit.accept(10000, ms, false)
+        } else if (movie.isNotBlank()) {
+          emptyEndpoints++
+          check(!movieCommit.incomplete(unresolved = false))
+        }
+      }
+      if (movie.isNotBlank() && movieCommit.nextCheckDelay(ms, false) == 0L) {
+        sent.add(movie)
+        movie = ""
+        movieCommit.reset()
+      }
+    }
+    check(emptyEndpoints > 0 && sent == listOf("推荐一部电影给我")) {
+      "movie request followed by silence: empty=$emptyEndpoints submitted=$sent"
+    }
+
     fun transcript(name: String): String {
       recognizer.reset()
       val input = audio(name) + silence

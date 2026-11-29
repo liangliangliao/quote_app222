@@ -965,7 +965,7 @@ class VoiceAlarmActivity : Activity() {
 
   private fun cloudUserSpeaking(session: Int, active: Boolean) = runOnUiThread {
     if (!destroyed && cloudSttActive && cloudSttSession == session) {
-      if (active && VoiceAlarmRingingService.outputKind() == "quiet") speechCommit.progress(nowUptime())
+      if (active && !usingBundled && VoiceAlarmRingingService.outputKind() == "quiet") speechCommit.progress(nowUptime())
       cloudUserSpeechActive = active
       userSpeaking(active)
       if (active && requestedTurn) listenWindow.activity(nowUptime())
@@ -4747,8 +4747,10 @@ class VoiceAlarmActivity : Activity() {
       }
       VoiceAlarmConversationGate.Route.RELISTEN -> {
         if (speechBuffer.isNotBlank()) {
-          if (!evidence.spokenPlayback && (evidence.canRetryAudio || system && reliable)) {
-            holdIncompleteSpeech("overlap_retry", text.takeIf { !reliable && evidence.canRetryAudio }.orEmpty())
+          if (!evidence.spokenPlayback && !evidence.isPlaybackEcho(text) &&
+              (evidence.quietSpeech || evidence.matchesConfirmedCue(text) ||
+                (evidence.nearEndSpeech && VoiceAlarmConversationGate.canPauseForSpeech(text)))) {
+            holdIncompleteSpeech("overlap_retry", text)
             if (listenReason != ListenReason.RETRY) startRequestedTurn(ListenReason.RETRY)
           }
           return
@@ -4853,7 +4855,8 @@ class VoiceAlarmActivity : Activity() {
       (batchCurrentConfirmedSpeech && batchLastSpeechAt > 0L &&
         System.currentTimeMillis() - batchLastSpeechAt < batchAutoSubmitSilenceMs() + 1200L))
 
-  private fun hasUserRecognitionInFlight() = systemSegments.any { it.evidence.belongsTo(captureWindowId) } || offlineDraftWindow == captureWindowId || cloudUserSpeechActive ||
+  private fun hasUserRecognitionInFlight() = systemSegments.any { it.evidence.belongsTo(captureWindowId) && (it.local.isNotBlank() || it.draft.isNotBlank()) } ||
+    offlineDraftWindow == captureWindowId || (cloudUserSpeechActive && !usingBundled) ||
     iflytekTurns?.hasSpeech(captureWindowId) == true ||
     microsoftActiveRecognition?.evidence?.belongsTo(captureWindowId) == true ||
     microsoftPcmQueue.any { it.evidence.belongsTo(captureWindowId) } || hasPendingBatchSpeech() ||
@@ -4878,7 +4881,9 @@ class VoiceAlarmActivity : Activity() {
       val now = nowUptime()
       val opaque = nativeTurnNumber.takeIf { nativeTurn.active && nativeSignal.rmsCallbacks == 0 &&
         !nativeTurn.hasDraft && nativeStartedAt <= now + speechCommit.remaining(now) }
-      val waitMs = speechCommit.nextCheckDelay(now, transcribing, opaque)
+      val recording = systemSegments.firstOrNull()?.takeIf { it.evidence.belongsTo(captureWindowId) && systemSegmentBusy }
+      val waitMs = speechCommit.nextCheckDelay(now, transcribing, opaque ?: recording?.let { -1L - it.segment },
+        acousticOnset = usingBundled && cloudUserSpeechActive)
       if (waitMs < 0L) return@Runnable // Waiting for a replacement final or explicit edit.
       if (waitMs > 0L) {
         val why = when {
@@ -5124,7 +5129,8 @@ class VoiceAlarmActivity : Activity() {
     aiBusy = true
     aiBusyStartedAt = System.currentTimeMillis()
     val requestSeq = ++aiRequestSeq
-    logVoice("ai.ask.start", "AI request started", mapOf("seq" to requestSeq, "text" to logPreview(userText), "provider" to aiConfig.optString("provider", ""), "model" to aiConfig.optString("model", "")))
+    val trace = traceRequest
+    logVoice("ai.ask.start", "AI request started", mapOf("seq" to requestSeq, "request" to trace, "text" to logPreview(userText), "provider" to aiConfig.optString("provider", ""), "model" to aiConfig.optString("model", "")))
     scheduleAiBusyWatchdog(requestSeq)
     appendTranscriptLine("AI：正在思考…")
     setBatchStatus("AI 正在思考…0 秒，请稍候；回答文字返回后会完整显示。")
@@ -5151,14 +5157,14 @@ class VoiceAlarmActivity : Activity() {
         }
         callAi(aiConfig, query.ifBlank { userText }, history)
       } catch (t: Throwable) {
-        logVoice("ai.ask.error", t.message ?: t.javaClass.simpleName, mapOf("seq" to requestSeq))
+        logVoice("ai.ask.error", t.message ?: t.javaClass.simpleName, mapOf("seq" to requestSeq, "request" to trace))
         AiAnswer("AI 请求失败，请检查网络或服务配置。", success = false)
       }
       runOnUiThread {
         if (requestSeq != aiRequestSeq || destroyed) return@runOnUiThread
         aiBusyWatchdogRunnable?.let { speechHandler.removeCallbacks(it) }
         aiBusyWatchdogRunnable = null
-        logVoice("ai.ask.complete", "AI response received", mapOf("seq" to requestSeq, "latencyMs" to (System.currentTimeMillis() - aiBusyStartedAt), "chars" to answer.text.length))
+        logVoice("ai.ask.complete", "AI response received", mapOf("seq" to requestSeq, "request" to trace, "latencyMs" to (System.currentTimeMillis() - aiBusyStartedAt), "chars" to answer.text.length))
         aiBusy = false
         aiBusyStartedAt = 0L
         stopAiThinkingTicker()
