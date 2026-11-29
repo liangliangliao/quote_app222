@@ -46,6 +46,9 @@ class IntimacyWallpaperBridge {
     required double afterglowMaxSec,
     bool resetSeed = true,
     String puzzleImagePaths = '[]',
+    bool puzzleWholeImages = false,
+    double puzzleImageIntervalSeconds = 10,
+    bool puzzleVideoSound = false,
     String puzzleRotationMode = 'sequential',
     int puzzleCols = 5,
     int puzzleRows = 7,
@@ -94,6 +97,9 @@ class IntimacyWallpaperBridge {
       'afterglowMaxSec': afterglowMaxSec,
       'resetSeed': resetSeed,
       'puzzleImagePaths': puzzleImagePaths,
+      'puzzleWholeImages': puzzleWholeImages,
+      'puzzleImageIntervalSeconds': puzzleImageIntervalSeconds,
+      'puzzleVideoSound': puzzleVideoSound,
       'puzzleRotationMode': puzzleRotationMode,
       'puzzleCols': puzzleCols,
       'puzzleRows': puzzleRows,
@@ -157,21 +163,21 @@ class IntimacyWallpaperBridge {
     return ok == true;
   }
 
-  /// Copies a locally-picked image (e.g. from image_picker) into the app's
+  /// Copies a locally-picked image or video (e.g. from image_picker) into the app's
   /// permanent internal storage so the live wallpaper engine can read it via
   /// a stable file path, independent of process lifecycle or URI grants.
   /// Returns the saved absolute path on success, or null on failure.
-  static Future<String?> savePuzzleImage(String path) async {
+  static Future<String?> savePuzzleImage(String path, {bool video = false}) async {
     if (!isAndroid) return null;
     try {
-      final saved = await _channel.invokeMethod<String>('savePuzzleImage', <String, dynamic>{'path': path});
+      final saved = await _channel.invokeMethod<String>('savePuzzleImage', <String, dynamic>{'path': path, 'video': video});
       return saved;
     } catch (_) {
       return null;
     }
   }
 
-  /// Best-effort cleanup of a previously-saved puzzle image file when it's
+  /// Best-effort cleanup of a previously-saved puzzle media file when it's
   /// removed from the rotation list. Safe to ignore failures (orphaned files
   /// just sit in app-private storage and don't affect correctness).
   static Future<void> deletePuzzleImageFile(String path) async {

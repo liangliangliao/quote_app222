@@ -73,7 +73,14 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
   Timer? _configSyncDebounce;
 
   // 拼图壁纸（第三种动态壁纸模式）状态。
-  List<String> _puzzleImagePaths = [];
+  List<String> _puzzleMediaPaths = [];
+  bool _puzzleWholeImages = false;
+  double _puzzleImageIntervalSeconds = 10;
+  bool _puzzleVideoSound = false;
+
+  static bool _isPuzzleVideo(String path) =>
+      path.split('/').last.startsWith('puzzle_video_');
+
   String _puzzleRotationMode = 'sequential'; // 'sequential' | 'random'
   int _puzzleCols = 5;
   int _puzzleRows = 7;
@@ -81,7 +88,7 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
   double _puzzleHoldSeconds = 2.0;
   double _puzzleScatterRadius = 0.85;
   int _puzzleBatchSize = 0; // 0 = 蜂拥而至（不限制）；1 = 单个；其它 = 分批
-  bool _pickingPuzzleImage = false;
+  bool _pickingPuzzleMedia = false;
 
   final List<String> _styles = const ['可见硬震屏释放', '深海蓝绿光体', '紫粉花冠羽翼', '银白晶体折片', '金橙生命洪流'];
 
@@ -132,7 +139,12 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
       }
       _calligraphyPlaylist = _decodeObjectList(savedPlaylist);
       _calligraphyAiHistory = _decodeStringList(savedAiHistory);
-      _puzzleImagePaths = _decodeStringList(savedPuzzleImagePaths);
+      _puzzleMediaPaths = _decodeStringList(savedPuzzleImagePaths);
+      _puzzleWholeImages = config['puzzleWholeImages'] == true;
+      _puzzleImageIntervalSeconds =
+          ((config['puzzleImageIntervalSeconds'] as num?)?.toDouble() ?? 10.0)
+              .clamp(1.0, 1200.0);
+      _puzzleVideoSound = config['puzzleVideoSound'] == true;
       if (savedPuzzleRotationMode == 'sequential' || savedPuzzleRotationMode == 'random') {
         _puzzleRotationMode = savedPuzzleRotationMode!;
       }
@@ -148,7 +160,10 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _configSyncDebounce?.cancel();
+    if (_configSyncDebounce?.isActive == true) {
+      _configSyncDebounce?.cancel();
+      unawaited(_saveCurrentConfig(resetSeed: false));
+    }
     _calligraphyController.dispose();
     _ticker.dispose();
     super.dispose();
@@ -260,7 +275,10 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
       afterglowMinSec: _afterglowMinSec,
       afterglowMaxSec: _afterglowMaxSec,
       resetSeed: resetSeed,
-      puzzleImagePaths: jsonEncode(_puzzleImagePaths),
+      puzzleImagePaths: jsonEncode(_puzzleMediaPaths),
+      puzzleWholeImages: _puzzleWholeImages,
+      puzzleImageIntervalSeconds: _puzzleImageIntervalSeconds,
+      puzzleVideoSound: _puzzleVideoSound,
       puzzleRotationMode: _puzzleRotationMode,
       puzzleCols: _puzzleCols,
       puzzleRows: _puzzleRows,
@@ -498,51 +516,64 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
     _saveCurrentConfig(resetSeed: true);
   }
 
-  Future<void> _addPuzzleImage() async {
-    if (_pickingPuzzleImage) return;
-    setState(() => _pickingPuzzleImage = true);
+  Future<void> _addPuzzleMedia({required bool video}) async {
+    if (_pickingPuzzleMedia) return;
+    final label = video ? '视频' : '图片';
+    setState(() => _pickingPuzzleMedia = true);
     try {
       final picker = ImagePicker();
-      final xFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 92);
-      if (xFile == null) return;
-      final savedPath = await IntimacyWallpaperBridge.savePuzzleImage(xFile.path);
-      if (!mounted) return;
-      if (savedPath == null || savedPath.isEmpty) {
+      final file = video
+          ? await picker.pickVideo(source: ImageSource.gallery)
+          : await picker.pickImage(source: ImageSource.gallery, imageQuality: 92);
+      if (!mounted || file == null) return;
+      final savedPath = await IntimacyWallpaperBridge.savePuzzleImage(
+        file.path,
+        video: video,
+      );
+      if (!mounted) {
+        if (savedPath != null) {
+          unawaited(IntimacyWallpaperBridge.deletePuzzleImageFile(savedPath));
+        }
+        return;
+      }
+      if (savedPath == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('图片保存失败，请重试或更换图片')),
+          SnackBar(content: Text('$label保存失败，请重试')),
         );
         return;
       }
-      setState(() => _puzzleImagePaths = [..._puzzleImagePaths, savedPath]);
-      await _saveCurrentConfig(resetSeed: _puzzleImagePaths.length == 1);
+      setState(() => _puzzleMediaPaths = [..._puzzleMediaPaths, savedPath]);
+      final saved = await _saveCurrentConfig(resetSeed: _puzzleMediaPaths.length == 1);
+      if (!saved && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('壁纸设置保存失败，请重新保存')),
+        );
+      }
+    } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已添加图片，当前共 ${_puzzleImagePaths.length} 张，将按设置的轮换方式自动切换')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('选择图片失败：$e')),
+        SnackBar(content: Text('选择$label失败：$error')),
       );
     } finally {
-      if (mounted) setState(() => _pickingPuzzleImage = false);
+      if (mounted) setState(() => _pickingPuzzleMedia = false);
     }
   }
 
-  Future<void> _removePuzzleImage(int index) async {
-    if (index < 0 || index >= _puzzleImagePaths.length) return;
-    final removedPath = _puzzleImagePaths[index];
-    setState(() {
-      _puzzleImagePaths = [..._puzzleImagePaths]..removeAt(index);
-    });
-    await _saveCurrentConfig(resetSeed: false);
-    // 物理删除是“尽力而为”的清理动作，失败也不影响功能正确性。
-    unawaited(IntimacyWallpaperBridge.deletePuzzleImageFile(removedPath));
+  Future<void> _removePuzzleMedia(String path) async {
+    setState(() => _puzzleMediaPaths = [..._puzzleMediaPaths]..remove(path));
+    if (await _saveCurrentConfig(resetSeed: false)) {
+      unawaited(IntimacyWallpaperBridge.deletePuzzleImageFile(path));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final seconds = _elapsed.inMilliseconds / 1000.0;
+    final imagePaths = _puzzleMediaPaths
+        .where((path) => !_isPuzzleVideo(path))
+        .toList();
+    final useNativePuzzlePreview = !kIsWeb && Platform.isAndroid &&
+        (_puzzleWholeImages || imagePaths.length < _puzzleMediaPaths.length);
     return Scaffold(
       backgroundColor: const Color(0xFF050714),
       appBar: AppBar(
@@ -565,11 +596,23 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
                     strokeData: _calligraphyStrokeData,
                   )
                 : _wallpaperMode == 'puzzle'
-                    ? _PuzzlePreview(
-                        key: const ValueKey('puzzle'),
-                        imagePaths: _puzzleImagePaths,
-                        seconds: seconds,
-                      )
+                    ? useNativePuzzlePreview
+                        ? SizedBox(
+                            key: const ValueKey('puzzle_media'),
+                            height: MediaQuery.sizeOf(context).height.clamp(300.0, 520.0),
+                            width: double.infinity,
+                            child: const ClipRRect(
+                              borderRadius: BorderRadius.all(Radius.circular(20)),
+                              child: AndroidView(
+                                viewType: 'com.example.quote_app/intimacy_mystify_preview',
+                              ),
+                            ),
+                          )
+                        : _PuzzlePreview(
+                            key: const ValueKey('puzzle'),
+                            imagePaths: imagePaths,
+                            seconds: seconds,
+                          )
                     : _HeroPreview(
                         key: const ValueKey('mystify'),
                         seconds: seconds,
@@ -614,7 +657,7 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
                 Text(
                   switch (_wallpaperMode) {
                     'calligraphy' => '书法模式会在黑色宣纸氛围中逐字落墨；保存后，系统中的同一个动态壁纸服务会即时切换。',
-                    'puzzle' => '拼图模式会把当前图片自动切成碎片、随机飞散后沿随机路径自动复原；可上传多张图片，按顺序或随机轮换播放，循环往复。',
+                    'puzzle' => '图片可拼接复原或整图轮播。拼图复原支持图片和视频混播，视频播完后切换。',
                     _ => '保留当前已经实现的动画壁纸，所有效果和参数均保持不变。',
                   },
                   style: const TextStyle(color: Colors.white60, height: 1.4),
@@ -723,74 +766,120 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
           if (_wallpaperMode == 'puzzle') ...[
             const SizedBox(height: 12),
             _SectionCard(
-              title: '图片库（${_puzzleImagePaths.length} 张）',
+              title: '壁纸素材（${imagePaths.length} 张图片 · ${_puzzleMediaPaths.length - imagePaths.length} 个视频）',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('拼图复原'),
+                        selected: !_puzzleWholeImages,
+                        onSelected: (_) => _updateConfigPreview(() => _puzzleWholeImages = false),
+                      ),
+                      ChoiceChip(
+                        label: const Text('整图轮播'),
+                        selected: _puzzleWholeImages,
+                        onSelected: (_) => _updateConfigPreview(() => _puzzleWholeImages = true),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      for (int i = 0; i < _puzzleImagePaths.length; i++)
+                      for (final path in (_puzzleWholeImages ? imagePaths : _puzzleMediaPaths))
                         Stack(
                           clipBehavior: Clip.none,
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.file(
-                                File(_puzzleImagePaths[i]),
-                                width: 72,
-                                height: 72,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  width: 72,
-                                  height: 72,
-                                  color: Colors.white.withOpacity(0.08),
-                                  child: const Icon(Icons.broken_image_outlined, color: Colors.white38),
-                                ),
-                              ),
+                              child: _isPuzzleVideo(path)
+                                  ? const SizedBox.square(
+                                      dimension: 72,
+                                      child: Icon(Icons.movie_outlined, color: Colors.white70),
+                                    )
+                                  : Image.file(
+                                      File(path),
+                                      width: 72,
+                                      height: 72,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => const SizedBox.square(
+                                        dimension: 72,
+                                        child: Icon(Icons.broken_image_outlined, color: Colors.white38),
+                                      ),
+                                    ),
                             ),
                             Positioned(
                               top: -8,
                               right: -8,
-                              child: GestureDetector(
-                                onTap: () => _removePuzzleImage(i),
-                                child: Container(
-                                  width: 24,
-                                  height: 24,
-                                  decoration: const BoxDecoration(color: Colors.black87, shape: BoxShape.circle),
-                                  child: const Icon(Icons.close, size: 16, color: Colors.white),
-                                ),
+                              child: IconButton(
+                                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                                padding: EdgeInsets.zero,
+                                tooltip: '移除素材',
+                                style: IconButton.styleFrom(backgroundColor: Colors.black87),
+                                onPressed: _pickingPuzzleMedia ? null : () => _removePuzzleMedia(path),
+                                icon: const Icon(Icons.close, size: 16, color: Colors.white),
                               ),
                             ),
                           ],
                         ),
-                      GestureDetector(
-                        onTap: _pickingPuzzleImage ? null : _addPuzzleImage,
-                        child: Container(
-                          width: 72,
-                          height: 72,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.06),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white24, style: BorderStyle.solid),
-                          ),
-                          child: _pickingPuzzleImage
-                              ? const Center(
-                                  child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)))
-                              : const Icon(Icons.add_photo_alternate_outlined, color: Colors.white60),
-                        ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    _puzzleImagePaths.isEmpty
-                        ? '尚未添加图片：真实壁纸会显示提示语，直到你添加好图片为止。'
-                        : '可添加多张图片，按下方轮换方式自动切换；点击缩略图右上角 × 可移除。',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _pickingPuzzleMedia ? null : () => _addPuzzleMedia(video: false),
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                        label: const Text('添加图片'),
+                      ),
+                      if (!_puzzleWholeImages)
+                        OutlinedButton.icon(
+                          onPressed: _pickingPuzzleMedia ? null : () => _addPuzzleMedia(video: true),
+                          icon: const Icon(Icons.video_library_outlined),
+                          label: const Text('添加视频'),
+                        ),
+                    ],
                   ),
-                  if (_puzzleImagePaths.length > 1) ...[
+                  if (_pickingPuzzleMedia) const LinearProgressIndicator(),
+                  if (!_puzzleWholeImages)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('视频声音', style: TextStyle(color: Colors.white)),
+                      value: _puzzleVideoSound,
+                      onChanged: (value) => _updateConfigPreview(() => _puzzleVideoSound = value),
+                    ),
+                  if (_puzzleWholeImages)
+                    TextFormField(
+                      initialValue: _puzzleImageIntervalSeconds.round().toString(),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: '换图间隔',
+                        suffixText: '秒',
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      validator: (value) {
+                        final seconds = int.tryParse(value ?? '');
+                        return seconds != null && seconds >= 1 && seconds <= 1200
+                            ? null
+                            : '输入 1–1200 秒';
+                      },
+                      onChanged: (value) {
+                        final seconds = int.tryParse(value);
+                        if (seconds != null && seconds >= 1 && seconds <= 1200) {
+                          _updateConfigPreview(
+                            () => _puzzleImageIntervalSeconds = seconds.toDouble(),
+                          );
+                        }
+                      },
+                    ),
+                  if ((_puzzleWholeImages ? imagePaths.length : _puzzleMediaPaths.length) > 1) ...[
                     const SizedBox(height: 14),
                     const Text('轮换方式', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 8),
@@ -798,7 +887,7 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
                       spacing: 8,
                       children: [
                         ChoiceChip(
-                          label: const Text('顺序循环'),
+                          label: const Text('按添加顺序'),
                           selected: _puzzleRotationMode == 'sequential',
                           onSelected: (_) => _updateConfigPreview(() => _puzzleRotationMode = 'sequential'),
                         ),
@@ -813,119 +902,121 @@ class _TouchMystifyWallpaperPageState extends State<TouchMystifyWallpaperPage> w
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            _SectionCard(
-              title: '碎片到场方式',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('蜂拥而至'),
-                        selected: _puzzleBatchSize == 0,
-                        onSelected: (_) => _updateConfigPreview(() => _puzzleBatchSize = 0),
-                      ),
-                      ChoiceChip(
-                        label: const Text('分批'),
-                        selected: _puzzleBatchSize > 1,
-                        onSelected: (_) => _updateConfigPreview(
-                          () => _puzzleBatchSize = _puzzleBatchSize > 1 ? _puzzleBatchSize : 6,
+            if (!_puzzleWholeImages) ...[
+              const SizedBox(height: 12),
+              _SectionCard(
+                title: '碎片到场方式',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('蜂拥而至'),
+                          selected: _puzzleBatchSize == 0,
+                          onSelected: (_) => _updateConfigPreview(() => _puzzleBatchSize = 0),
                         ),
-                      ),
-                      ChoiceChip(
-                        label: const Text('单个'),
-                        selected: _puzzleBatchSize == 1,
-                        onSelected: (_) => _updateConfigPreview(() => _puzzleBatchSize = 1),
+                        ChoiceChip(
+                          label: const Text('分批'),
+                          selected: _puzzleBatchSize > 1,
+                          onSelected: (_) => _updateConfigPreview(
+                            () => _puzzleBatchSize = _puzzleBatchSize > 1 ? _puzzleBatchSize : 6,
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('单个'),
+                          selected: _puzzleBatchSize == 1,
+                          onSelected: (_) => _updateConfigPreview(() => _puzzleBatchSize = 1),
+                        ),
+                      ],
+                    ),
+                    if (_puzzleBatchSize > 1) ...[
+                      const SizedBox(height: 8),
+                      _PuzzleSliderRow(
+                        label: '每批碎片数',
+                        value: _puzzleBatchSize.toDouble(),
+                        min: 2,
+                        max: 40,
+                        divisions: 38,
+                        suffix: ' 块',
+                        onChanged: (v) => _updateConfigPreview(() => _puzzleBatchSize = v.round()),
                       ),
                     ],
-                  ),
-                  if (_puzzleBatchSize > 1) ...[
-                    const SizedBox(height: 8),
-                    _PuzzleSliderRow(
-                      label: '每批碎片数',
-                      value: _puzzleBatchSize.toDouble(),
-                      min: 2,
-                      max: 40,
-                      divisions: 38,
-                      suffix: ' 块',
-                      onChanged: (v) => _updateConfigPreview(() => _puzzleBatchSize = v.round()),
+                    const SizedBox(height: 4),
+                    Text(
+                      switch (_puzzleBatchSize) {
+                        0 => '说明：所有碎片同时起飞、同时落位，画面感受最热闹。',
+                        1 => '说明：碎片逐个单独出现，节奏最缓慢、最有仪式感，适合配合较长的拼接时长慢慢欣赏。',
+                        _ => '说明：碎片按批次成组出现，每批同时起飞；批次数量越小、每批镜头感越强。',
+                      },
+                      style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
                     ),
                   ],
-                  const SizedBox(height: 4),
-                  Text(
-                    switch (_puzzleBatchSize) {
-                      0 => '说明：所有碎片同时起飞、同时落位，画面感受最热闹。',
-                      1 => '说明：碎片逐个单独出现，节奏最缓慢、最有仪式感，适合配合较长的拼接时长慢慢欣赏。',
-                      _ => '说明：碎片按批次成组出现，每批同时起飞；批次数量越小、每批镜头感越强。',
-                    },
-                    style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
-                  ),
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            _SectionCard(
-              title: '拼图节奏',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _PuzzleSliderRow(
-                    label: '碎片列数',
-                    value: _puzzleCols.toDouble(),
-                    min: 2,
-                    max: 14,
-                    divisions: 12,
-                    suffix: ' 列',
-                    onChanged: (v) => _updateConfigPreview(() => _puzzleCols = v.round()),
-                  ),
-                  _PuzzleSliderRow(
-                    label: '碎片行数',
-                    value: _puzzleRows.toDouble(),
-                    min: 2,
-                    max: 16,
-                    divisions: 14,
-                    suffix: ' 行',
-                    onChanged: (v) => _updateConfigPreview(() => _puzzleRows = v.round()),
-                  ),
-                  _PuzzleSliderRow(
-                    label: '拼接时长',
-                    value: _puzzleAssembleSeconds,
-                    min: 1.5,
-                    max: 1200,
-                    divisions: 400,
-                    suffix: '',
-                    labelBuilder: _formatPuzzleSeconds,
-                    onChanged: (v) => _updateConfigPreview(() => _puzzleAssembleSeconds = v),
-                  ),
-                  _PuzzleSliderRow(
-                    label: '完整图展示时长',
-                    value: _puzzleHoldSeconds,
-                    min: 0.5,
-                    max: 1200,
-                    divisions: 400,
-                    suffix: '',
-                    labelBuilder: _formatPuzzleSeconds,
-                    onChanged: (v) => _updateConfigPreview(() => _puzzleHoldSeconds = v),
-                  ),
-                  _PuzzleSliderRow(
-                    label: '飞散半径',
-                    value: _puzzleScatterRadius,
-                    min: 0.3,
-                    max: 1.6,
-                    divisions: 26,
-                    suffix: '',
-                    fractionDigits: 2,
-                    onChanged: (v) => _updateConfigPreview(() => _puzzleScatterRadius = v),
-                  ),
-                  const Text(
-                    '说明：碎片会从屏幕四周随机位置、随机弧线路径飞回原位；拼接时长和展示时长都可以拉到 20 分钟，适合做成缓慢悠长的氛围壁纸。展示结束后会自动切到下一张图片并重新打乱，循环往复。',
-                    style: TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
-                  ),
-                ],
+              const SizedBox(height: 12),
+              _SectionCard(
+                title: '拼图节奏',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _PuzzleSliderRow(
+                      label: '碎片列数',
+                      value: _puzzleCols.toDouble(),
+                      min: 2,
+                      max: 14,
+                      divisions: 12,
+                      suffix: ' 列',
+                      onChanged: (v) => _updateConfigPreview(() => _puzzleCols = v.round()),
+                    ),
+                    _PuzzleSliderRow(
+                      label: '碎片行数',
+                      value: _puzzleRows.toDouble(),
+                      min: 2,
+                      max: 16,
+                      divisions: 14,
+                      suffix: ' 行',
+                      onChanged: (v) => _updateConfigPreview(() => _puzzleRows = v.round()),
+                    ),
+                    _PuzzleSliderRow(
+                      label: '拼接时长',
+                      value: _puzzleAssembleSeconds,
+                      min: 1.5,
+                      max: 1200,
+                      divisions: 400,
+                      suffix: '',
+                      labelBuilder: _formatPuzzleSeconds,
+                      onChanged: (v) => _updateConfigPreview(() => _puzzleAssembleSeconds = v),
+                    ),
+                    _PuzzleSliderRow(
+                      label: '完整图展示时长',
+                      value: _puzzleHoldSeconds,
+                      min: 0.5,
+                      max: 1200,
+                      divisions: 400,
+                      suffix: '',
+                      labelBuilder: _formatPuzzleSeconds,
+                      onChanged: (v) => _updateConfigPreview(() => _puzzleHoldSeconds = v),
+                    ),
+                    _PuzzleSliderRow(
+                      label: '飞散半径',
+                      value: _puzzleScatterRadius,
+                      min: 0.3,
+                      max: 1.6,
+                      divisions: 26,
+                      suffix: '',
+                      fractionDigits: 2,
+                      onChanged: (v) => _updateConfigPreview(() => _puzzleScatterRadius = v),
+                    ),
+                    const Text(
+                      '说明：碎片会从屏幕四周随机位置、随机弧线路径飞回原位；拼接时长和展示时长都可以拉到 20 分钟，适合做成缓慢悠长的氛围壁纸。展示结束后会按轮换方式切到下一项素材。',
+                      style: TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
           const SizedBox(height: 16),
           _SectionCard(
