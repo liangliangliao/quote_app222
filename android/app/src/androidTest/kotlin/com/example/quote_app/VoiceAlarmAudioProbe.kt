@@ -76,7 +76,7 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
       if (final) {
         val text = VoiceAlarmOfflineSpeech.text(recognizer.result, true)
         if (text.isNotBlank()) {
-          pending = VoiceAlarmSpeechPolicy.appendSegment(pending, text)
+          pending = commit.append(pending, text)
           commit.accept(10000L, ms, false)
         }
       } else if (ms % 200L == 0L && VoiceAlarmOfflineSpeech.text(recognizer.partialResult, false).isNotBlank()) {

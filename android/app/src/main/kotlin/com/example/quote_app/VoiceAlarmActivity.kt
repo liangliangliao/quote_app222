@@ -1338,8 +1338,10 @@ class VoiceAlarmActivity : Activity() {
             startRequestedTurn()
           }
         }
-      }, onError = { error -> logVoice("stt.wake.unavailable", "local wake detector unavailable",
-        mapOf("error" to error.javaClass.simpleName)) })
+      }, onReady = { logVoice("stt.wake.ready", "local wake decoder ready",
+        mapOf("session" to session, "source" to source, "inputProfile" to input?.name)) },
+        onError = { error -> logVoice("stt.wake.unavailable", "local wake detector unavailable",
+          mapOf("session" to session, "error" to error.javaClass.simpleName, "reason" to error.message?.take(180))) })
       localWake = detector
       sharedCapturePump = VoiceAlarmPcmPump({ bytes -> record.read(bytes, 0, bytes.size) }, stamp = {
         VoiceAlarmFrameStamp(captureWindowId, VoiceAlarmRingingService.outputEpoch,
@@ -4511,10 +4513,10 @@ class VoiceAlarmActivity : Activity() {
     )
   }
 
-  private fun holdIncompleteSpeech(draft: String = "") {
+  private fun holdIncompleteSpeech(draft: String = "", acceptedDraft: String = "") {
     if (speechBuffer.isBlank() || speechCommit.manuallySubmitted) return
     quietNativeContinuation(false)
-    speechCommit.incomplete()
+    speechCommit.incomplete(acceptedDraft)
     speechForReview = VoiceAlarmSpeechPolicy.appendSegment(speechBuffer.toString(), draft)
     transcriptView?.text = "已保留前文，后半句未听完整。可以接着说，或在文字对话中编辑后发送。\n$speechForReview"
     logVoice("stt.commit.incomplete", "withheld incomplete user turn", mapOf("acceptedChars" to speechBuffer.length, "draftChars" to draft.length))
@@ -4608,7 +4610,7 @@ class VoiceAlarmActivity : Activity() {
     if (iflytekTurns?.hasSpeech(captureWindowId, minTurns = 2) != true) endRequestedTurn()
     if (speaking || alarmVoicePlaying || VoiceAlarmRingingService.liveVoiceText != null) interruptPlaybackForUserSpeech(decision.text)
     postponeAlarmVoiceReplay(30_000L)
-    val combined = VoiceAlarmSpeechPolicy.appendSegment(speechBuffer.toString(), decision.text)
+    val combined = speechCommit.append(speechBuffer.toString(), decision.text)
     speechBuffer.clear()
     speechBuffer.append(combined)
     // Final-only OEM services provide no way to differentiate the next short
@@ -4618,7 +4620,7 @@ class VoiceAlarmActivity : Activity() {
       !VoiceAlarmRingingService.isMusicIntroPending())
     val commitDelay = speechCommit.accept(endpointingConfig().continuationMs, nowUptime(), submittedManually)
     if (!reliable) {
-      holdIncompleteSpeech()
+      holdIncompleteSpeech(acceptedDraft = decision.text)
       return
     }
     transcriptView?.text = if (submittedManually) "你：${speechBuffer}" else "你：${speechBuffer}\n可以继续说"

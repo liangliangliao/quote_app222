@@ -43,6 +43,16 @@ fun main() {
     commit.reset()
     check(!commit.needsReview && !commit.manuallySubmitted)
   }
+  scenario("repeating a clipped draft repairs only the unfinished segment") {
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    commit.accept(10000L, 1000, false)
+    commit.incomplete("再查一下")
+    check(commit.append("看看天气。再查一下", "再查一下机票") == "看看天气。再查一下机票")
+    check(commit.append("看看天气。再查一下", "看看天气，再查一下机票") == "看看天气，再查一下机票")
+    check(commit.append("看看天气。再查一下", "明天的机票") == "看看天气。再查一下明天的机票")
+    commit.accept(10000L, 3000, false)
+    check(commit.append("明天", "明天") == "明天明天")
+  }
   scenario("separate final segments preserve repeated words and punctuation") {
     check(VoiceAlarmSpeechPolicy.appendSegment("请确认明天", "明天六点出发。") == "请确认明天明天六点出发。")
     check(VoiceAlarmSpeechPolicy.appendSegment("谢谢", "谢谢") == "谢谢谢谢")

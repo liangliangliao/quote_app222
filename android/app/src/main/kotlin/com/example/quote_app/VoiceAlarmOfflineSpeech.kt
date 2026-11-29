@@ -89,6 +89,7 @@ internal object VoiceAlarmOfflineSpeech {
  * It can only open a listening turn. It never transcribes questions or executes commands. */
 internal class VoiceAlarmWakeDetector(private val context: Context,
                                      private val onWake: (VoiceAlarmFrameStamp) -> Unit,
+                                     private val onReady: () -> Unit,
                                      private val onError: (Throwable) -> Unit) : AutoCloseable {
   private data class Audio(val pcm: ByteArray, val stamp: VoiceAlarmFrameStamp, val sequence: Long)
   private val frames = ArrayBlockingQueue<Audio>(600) // 12 s for the cold model load on slower phones
@@ -109,6 +110,7 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
     try {
       VoiceAlarmOfflineSpeech.decode(context, wakeOnly = true) { decoder ->
         val wake = VoiceAlarmWakeDecoder(decoder)
+        if (!stopped) onReady()
         while (!stopped) {
           val frame = frames.take()
           if (wake.accept(frame.pcm, frame.stamp, frame.sequence)) onWake(frame.stamp)

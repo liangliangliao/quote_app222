@@ -15,14 +15,30 @@ object VoiceAlarmSpeechPolicy {
     private var deadline = 0L
     private var silenceMs = 0L
     private var lastOpaqueTurn: Long? = null
+    private var unfinishedSegment = ""
     var needsReview = false
       private set
     var manuallySubmitted = false
       private set
 
+    fun append(previous: String, next: String): String {
+      if (needsReview && previous.isNotBlank()) {
+        val words = normalized(next)
+        // Only an explicit recovery can revise previously held text. Independent
+        // successful segments preserve intentional repetitions.
+        if (words.startsWith(normalized(previous))) return next
+        if (unfinishedSegment.isNotBlank() && previous.endsWith(unfinishedSegment) &&
+            words.startsWith(normalized(unfinishedSegment))) {
+          return appendSegment(previous.removeSuffix(unfinishedSegment), next)
+        }
+      }
+      return appendSegment(previous, next)
+    }
+
     fun accept(configuredMs: Long, now: Long, manual: Boolean): Long {
       manuallySubmitted = manual
       needsReview = false
+      unfinishedSegment = ""
       lastOpaqueTurn = null
       silenceMs = if (manual) 250L else configuredMs.coerceIn(3000L, 30000L)
       deadline = now + silenceMs
@@ -33,7 +49,11 @@ object VoiceAlarmSpeechPolicy {
       if (deadline != 0L && !manuallySubmitted) deadline = maxOf(deadline, now + silenceMs)
     }
 
-    fun incomplete() { if (deadline != 0L && !manuallySubmitted) needsReview = true }
+    fun incomplete(acceptedDraft: String = "") {
+      if (deadline == 0L || manuallySubmitted) return
+      needsReview = true
+      if (acceptedDraft.isNotBlank()) unfinishedSegment = acceptedDraft
+    }
     fun remaining(now: Long) = deadline - now
 
     // A final-only Android service may emit neither RMS nor partials. At the silence
@@ -59,6 +79,7 @@ object VoiceAlarmSpeechPolicy {
       deadline = 0L
       lastOpaqueTurn = null
       needsReview = false
+      unfinishedSegment = ""
       manuallySubmitted = false
     }
   }
