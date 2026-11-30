@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v68"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v69"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private var traceAlarm = System.currentTimeMillis()
@@ -2146,7 +2146,7 @@ class VoiceAlarmActivity : Activity() {
           logVoice("stt.iflytek.recover", "retrying retained audio once", mapOf("reason" to turn.outcome, "pcmBytes" to turn.audio.size, "draftChars" to turn.draft.length))
           if (reportIncomplete) runOnUiThread {
             if (isCurrentIflytekSession(turns) && turn.evidence.belongsTo(captureWindowId)) {
-              transcriptView?.text = "讯飞未完成转写，正在用刚才的录音自动重试…"
+              micStatus("正在核对刚才的录音…")
             }
           }
           finalText = try {
@@ -2186,7 +2186,12 @@ class VoiceAlarmActivity : Activity() {
         }
         runOnUiThread {
           try {
-            if (!isCurrentIflytekSession(turns) || !turn.evidence.belongsTo(captureWindowId) || waitingForQuiet) return@runOnUiThread
+            val currentWindow = isCurrentIflytekSession(turns) && turn.evidence.belongsTo(captureWindowId) && !waitingForQuiet
+            if (!turn.complete && turn.audio.isNotEmpty()) logVoice("stt.iflytek.recoveryEnd", "retained audio recovery finished",
+              mapOf("captureWindow" to evidence.windowId, "outcome" to turn.outcome, "recoveredChars" to result.length,
+                "currentWindow" to currentWindow, "retryFailure" to retryFailure))
+            if (!currentWindow) return@runOnUiThread
+            if (reportIncomplete && turn.audio.isNotEmpty()) micStatus("可以说话了")
             when {
               result.isNotBlank() -> {
                 cloudSttSuccess(turns.session)
@@ -2201,12 +2206,17 @@ class VoiceAlarmActivity : Activity() {
                   transcriptView?.text = "讯飞未能完成刚才的转写。可继续说话或输入文字。"
                 }
                 val failures = if (turn.failureReason != null && retryFailure) 2 else 1
-                cloudSttFailure(turns.session, turn.failureReason ?: turn.outcome, failures)
+                cloudSttFailure(turns.session, turn.failureReason ?: turn.outcome, failures, retryUserSpeech = reportIncomplete)
               }
               turn.evidence.hasPlaybackOverlap && turn.draft.isNotBlank() ->
                 onSpeechChunk(turn.draft, finalChunk = true, evidence = turn.evidence, reliable = false, iflytekRealtime = true)
-              reportIncomplete && turn.holdsWindow -> transcriptView?.text = if (turn.draft.isBlank()) "讯飞未能完成刚才的转写，内容未发送。"
-                else "讯飞未能完成刚才的转写，以下是保留的草稿（未发送）：\n${turn.draft}"
+              reportIncomplete && turn.holdsWindow -> {
+                if (!aiBusy && !speaking && listenReason != ListenReason.RETRY)
+                  startRequestedTurn(ListenReason.RETRY, keepCapture = true)
+                if (turn.draft.isNotBlank()) speechForReview = turn.draft
+                transcriptView?.text = if (turn.draft.isBlank()) "没有识别出文字，请再说一次。"
+                  else "请再说一次，或在文字对话中编辑草稿：\n${turn.draft}"
+              }
             }
             if (result.isBlank() && reportIncomplete) holdIncompleteSpeech("iflytek_unresolved", turn.draft, missingAudio = turn.finalizedPrefixBytes > 0)
           } finally {
@@ -4713,8 +4723,8 @@ class VoiceAlarmActivity : Activity() {
     val current = view.text.toString()
     if (!current.startsWith("正在听写：")) return
     val rest = current.substringAfter('\n', "")
-    val status = if (speechBuffer.isNotBlank()) "你：$speechBuffer" else "这一段听写已结束，可以继续说。"
-    view.text = if (rest.isBlank()) status else "$status\n$rest"
+    val status = if (speechBuffer.isNotBlank()) "你：$speechBuffer" else ""
+    view.text = listOf(status, rest).filter { it.isNotBlank() }.joinToString("\n")
   }
 
   private fun holdIncompleteSpeech(reason: String, draft: String = "", acceptedDraft: String = "", missingAudio: Boolean = false) {
@@ -4839,13 +4849,16 @@ class VoiceAlarmActivity : Activity() {
     quietNativeContinuation(system && recognizer != null && nativeSignal.onlyEarlyBegin &&
       (nativeContinuationQuiet || evidence.playbackOverlap == VoiceAlarmConversationGate.PlaybackOverlap.MUSIC) &&
       !VoiceAlarmRingingService.isMusicIntroPending())
-    val commitDelay = speechCommit.accept(endpointingConfig().continuationMs, nowUptime(), submittedManually)
+    val endpoint = endpointingConfig()
+    val completeQuestion = reliable && endpoint.preset in setOf("fast", "balanced") &&
+      endpoint.continuationMs <= 10000L && VoiceAlarmConversationGate.isCompleteShortQuestion(combined)
+    val commitDelay = speechCommit.accept(endpoint.continuationMs, nowUptime(), submittedManually, completeQuestion)
     if (!reliable) {
       holdIncompleteSpeech("nonfinal_words", acceptedDraft = decision.text)
       return
     }
-    transcriptView?.text = if (submittedManually) "你：${speechBuffer}" else "你：${speechBuffer}\n可以继续说"
-    logVoice("stt.commit.wait", "holding transcript for continuation", mapOf("delayMs" to commitDelay, "segmentChars" to decision.text.length, "totalChars" to combined.length, "manual" to submittedManually))
+    transcriptView?.text = if (submittedManually || completeQuestion) "你：${speechBuffer}" else "你：${speechBuffer}\n可以继续说"
+    logVoice("stt.commit.wait", "holding transcript for continuation", mapOf("delayMs" to commitDelay, "completeShortQuestion" to completeQuestion, "segmentChars" to decision.text.length, "totalChars" to combined.length, "manual" to submittedManually))
     scheduleBufferedSpeechProcessing(commitDelay)
   }
 

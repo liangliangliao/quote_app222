@@ -36,15 +36,20 @@ object VoiceAlarmSpeechPolicy {
       return appendSegment(previous, next)
     }
 
-    fun accept(configuredMs: Long, now: Long, manual: Boolean): Long {
+    fun accept(configuredMs: Long, now: Long, manual: Boolean, completeQuestion: Boolean = false): Long {
       manuallySubmitted = manual
       needsReview = false
       unfinishedSegment = ""
       lastOpaqueTurn = null
       onsetUntil = null
-      silenceMs = if (manual) 250L else configuredMs.coerceIn(3000L, 30000L)
-      deadline = now + silenceMs
-      return silenceMs
+      silenceMs = configuredMs.coerceIn(3000L, 30000L)
+      val initialDelay = when {
+        manual -> 250L
+        completeQuestion -> 1300L
+        else -> silenceMs
+      }
+      deadline = now + initialDelay
+      return initialDelay
     }
 
     fun progress(now: Long) {
@@ -317,6 +322,8 @@ object VoiceAlarmConversationGate {
   private val indefinite = Regex("^(?:无论|不管|随便).+|.+(?:都可以|都行|都一样|都没关系)$")
   private val directRequest = Regex("^(?:请问|请?推荐|给我推荐|能帮我|请?(?:帮我|提醒我|告诉我|介绍一下|解释一下|说说|讲讲|查一下|搜一下)).+|^(?:继续说|继续讲|接着说|接着讲|换一个|陪我聊聊|跟我聊聊|我(?:已经|刚)?(?:起床|起来|醒)了)$")
   private val shortQuestion = Regex("^(?:(?:现在)?几点(?:钟|了)?|(?:今天|明天|昨天)?(?:是)?(?:星期几|周几|几号|下雨吗)|今天天气)[啊呀呢]?$")
+  fun isCompleteShortQuestion(text: String) = shortQuestion.matches(VoiceAlarmSpeechPolicy.normalized(text))
+
   private val wakeWords = listOf("闹钟助手", "小名小名", "你好ai", "ai助手")
 
   // In a mixed transcript, an explicit wake phrase can only open a quiet turn.

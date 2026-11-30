@@ -87,6 +87,7 @@ internal object VoiceAlarmOfflineSpeech {
     val scores = (0 until words.length()).mapNotNull { index ->
       words.optJSONObject(index)?.optDouble("conf")?.takeIf { it in 0.0..1.0 }
     }
+    if (scores.size in 1..2) return scores.all { it < 0.55 }
     return scores.size >= 3 && scores.count { it < 0.55 } * 2 > scores.size
   }
 

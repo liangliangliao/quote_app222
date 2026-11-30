@@ -12,6 +12,15 @@ fun main() {
     passed++
     println("PASS $name")
   }
+  scenario("complete weekday questions have a short silence deadline and real continuation restores the longer window") {
+    check(VoiceAlarmConversationGate.isCompleteShortQuestion("今天星期几？"))
+    check(!VoiceAlarmConversationGate.isCompleteShortQuestion("今天星期几，还有"))
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    check(commit.accept(10000, 100, false, completeQuestion = true) == 1300L)
+    check(commit.nextCheckDelay(1400, false) == 0L)
+    commit.progress(900)
+    check(commit.remaining(900) == 10000L)
+  }
   scenario("only an independently verified stop can close an alarm during narration") {
     val ref = VoiceAlarmPlaybackReference.Snapshot(listOf("早上好，新的一天开始了"))
     check(VoiceAlarmCommands.verifiedRecordedStop("早上好新关闭闹钟", ref))
