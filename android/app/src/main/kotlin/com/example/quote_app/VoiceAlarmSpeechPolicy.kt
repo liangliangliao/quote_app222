@@ -14,6 +14,7 @@ object VoiceAlarmSpeechPolicy {
   class TranscriptCommit {
     private var deadline = 0L
     private var silenceMs = 0L
+    private var lastProgressText = ""
     private var lastOpaqueTurn: Long? = null
     private var onsetUntil: Long? = null
     private var unfinishedSegment = ""
@@ -37,6 +38,7 @@ object VoiceAlarmSpeechPolicy {
     }
 
     fun accept(configuredMs: Long, now: Long, manual: Boolean, completeQuestion: Boolean = false): Long {
+      lastProgressText = ""
       manuallySubmitted = manual
       needsReview = false
       unfinishedSegment = ""
@@ -52,7 +54,12 @@ object VoiceAlarmSpeechPolicy {
       return initialDelay
     }
 
-    fun progress(now: Long) {
+    fun progress(now: Long, text: String? = null) {
+      if (text != null) {
+        val words = normalized(text)
+        if (words.isEmpty() || words == lastProgressText) return
+        lastProgressText = words
+      }
       if (deadline != 0L && !manuallySubmitted) deadline = maxOf(deadline, now + silenceMs)
     }
 
@@ -72,14 +79,14 @@ object VoiceAlarmSpeechPolicy {
       if (needsReview) return -1L
       if (now < deadline) return deadline - now
       if (manuallySubmitted) return 0L
-      if (stillTranscribing) return 300L
+      if (stillTranscribing && now - deadline < 20000L) return 300L
       // Give a newly started word time to produce its first hypothesis. Continuous
       // energy or repeated empty endpoints cannot renew this grace period.
       if (acousticOnset) {
         val until = onsetUntil ?: (now + 2200L).also { onsetUntil = it }
         if (now < until) return minOf(300L, until - now)
       }
-      if (opaqueTurn != null && (lastOpaqueTurn == null || lastOpaqueTurn == opaqueTurn)) {
+      if (opaqueTurn != null && now - deadline < 5000L && (lastOpaqueTurn == null || lastOpaqueTurn == opaqueTurn)) {
         lastOpaqueTurn = opaqueTurn
         return 300L
       }
@@ -323,6 +330,20 @@ object VoiceAlarmConversationGate {
   private val directRequest = Regex("^(?:请问|请?推荐|给我推荐|能帮我|请?(?:帮我|提醒我|告诉我|介绍一下|解释一下|说说|讲讲|查一下|搜一下)).+|^(?:继续说|继续讲|接着说|接着讲|换一个|陪我聊聊|跟我聊聊|我(?:已经|刚)?(?:起床|起来|醒)了)$")
   private val shortQuestion = Regex("^(?:(?:现在)?几点(?:钟|了)?|(?:今天|明天|昨天)?(?:是)?(?:星期几|周几|几号|多少号|下雨吗)|今天天气)[啊呀呢]?$")
   fun isCompleteShortQuestion(text: String) = shortQuestion.matches(VoiceAlarmSpeechPolicy.normalized(text))
+
+  // Only choose a shorter silence deadline after routing has accepted a reliable final.
+  // The last clause may be a complete follow-up to an earlier sentence.
+  fun readyAfterShortPause(finalText: String): Boolean {
+    val text = finalText.trim().trimEnd('。', '.', '！', '!', '？', '?')
+    val clause = text.split('。', '.', '！', '!', '？', '?').last().trim()
+    val words = VoiceAlarmSpeechPolicy.normalized(clause)
+    if (words.isEmpty() || listOf("如果", "虽然", "因为", "假如").any { words.startsWith(it) } ||
+        listOf("但是", "还有", "然后", "因为", "以及", "或者", "比如", "帮我", "我想").any { words.endsWith(it) }) return false
+    return isCompleteShortQuestion(clause) || words.endsWith("呢") || words.endsWith("吗") ||
+      finalText.trimEnd().lastOrNull() in listOf('？', '?') || directRequest.matches(words) ||
+      (words.length in 2..12 && words.endsWith("了")) ||
+      words in setOf("好的", "好", "谢谢", "明白了", "知道了", "可以", "不用了")
+  }
 
   private val wakeWords = listOf("闹钟助手", "小名小名", "你好ai", "ai助手")
 
@@ -596,8 +617,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   @Synchronized fun confirmedPause(text: String, now: Long, currentSources: List<String>, requireDistinctSpeech: Boolean = false): Boolean {
     val cue = VoiceAlarmSpeechPolicy.normalized(text)
     val allSources = (sources + currentSources).toList()
-    val directed = if (nearEndSpeech && VoiceAlarmConversationGate.distinctStatement(text, allSources)) true
-      else if (requireDistinctSpeech) VoiceAlarmConversationGate.canPauseWithDistinctSpeech(text, allSources)
+    val directed = if (requireDistinctSpeech) VoiceAlarmConversationGate.canPauseWithDistinctSpeech(cue, allSources)
       else VoiceAlarmConversationGate.canPauseForSpeech(text)
     if (sealed || confirmedCue.isNotEmpty() || allSources.isEmpty() || cue.length < 3 || !directed ||
         VoiceAlarmSpeechPolicy.isEcho(text, allSources, true, partial = true)) {
@@ -610,6 +630,10 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       return false
     }
     if (now - cueAt < 180L) return false
+    // Repeated callbacks can carry the same erroneous partial from a loud speaker.
+    // Wait for more words or the normal final route unless this is an explicit interruption.
+    if (requireDistinctSpeech && cue == pendingCue && !VoiceAlarmConversationGate.isInterruption(text) &&
+        !VoiceAlarmCommands.isStop(text) && VoiceAlarmConversationGate.withoutAddress(text) == text) return false
     sources.addAll(currentSources.filter { it.isNotBlank() })
     confirmedCue = pendingCue
     return true

@@ -36,9 +36,24 @@ internal object VoiceAlarmOfflineSpeech {
   }
 
   /** Decode every retained sample, including all endpoints and the final unfinished segment. */
-  fun transcribe(context: Context, pcm: ByteArray): String {
+  fun transcribe(context: Context, pcm: ByteArray): String = decodeRecording(context, pcm, false)
+
+  fun confirmStop(context: Context, pcm: ByteArray): Boolean =
+    Regex("(?:关闭闹钟){1,3}").matches(decodeRecording(context, pcm, true))
+
+  private fun decodeRecording(context: Context, pcm: ByteArray, commandGrammar: Boolean): String {
     var transcript = ""
-    decode(context) { recognizer ->
+    decode(context, wakeOnly = commandGrammar) { recognizer ->
+      fun words(json: String): String {
+        val heard = text(json, true)
+        if (commandGrammar && heard.isNotEmpty()) {
+          val scores = JSONObject(json).optJSONArray("result") ?: return "[unk]"
+          if (scores.length() == 0 || (0 until scores.length()).any {
+              (scores.optJSONObject(it)?.optDouble("conf") ?: 0.0) !in 0.85..1.0
+            }) return "[unk]"
+        }
+        return heard
+      }
       val frame = ByteArray(3200)
       var offset = 0
       while (offset < pcm.size) {
@@ -46,11 +61,11 @@ internal object VoiceAlarmOfflineSpeech {
         val count = minOf(frame.size, pcm.size - offset)
         pcm.copyInto(frame, 0, offset, offset + count)
         if (recognizer.acceptWaveForm(frame, count)) {
-          transcript = VoiceAlarmSpeechPolicy.appendSegment(transcript, text(recognizer.result, true))
+          transcript = VoiceAlarmSpeechPolicy.appendSegment(transcript, words(recognizer.result))
         }
         offset += count
       }
-      transcript = VoiceAlarmSpeechPolicy.appendSegment(transcript, text(recognizer.finalResult, true))
+      transcript = VoiceAlarmSpeechPolicy.appendSegment(transcript, words(recognizer.finalResult))
     }
     return transcript
   }

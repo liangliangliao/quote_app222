@@ -128,6 +128,9 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     check(feed(mixed + silence) == 1) { "single wake after zero input was lost" }
   }
 
+  check(VoiceAlarmOfflineSpeech.confirmStop(app, audio("stop") + silence))
+  check(!VoiceAlarmOfflineSpeech.confirmStop(app, audio("negated_stop") + silence))
+  check(!VoiceAlarmOfflineSpeech.confirmStop(app, audio("quote_stop") + silence))
   val pausedSpeech = audio("direct") + ByteArray(7 * 32000) + audio("weather")
   val recovered = VoiceAlarmOfflineSpeech.transcribe(app, pausedSpeech)
   check(recovered == "请问现在几点了明天会下雨吗") { "retained PCM lost part of the user turn: $recovered" }

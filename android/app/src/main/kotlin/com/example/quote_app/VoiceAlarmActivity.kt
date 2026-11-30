@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v70"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v71"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private var traceAlarm = System.currentTimeMillis()
@@ -823,9 +823,9 @@ class VoiceAlarmActivity : Activity() {
     val sources = playback.active
     val system = capture === nativeCapture
     if (sources.isEmpty() || (!speaking && !alarmVoicePlaying && VoiceAlarmRingingService.liveVoiceText == null) ||
-        !capture.confirmedPause(candidate, nowUptime(), sources, requireDistinctSpeech = system || iflytekRealtime || requireDistinct)) return false
+        !capture.confirmedPause(candidate, nowUptime(), sources, requireDistinctSpeech = speaking || system || iflytekRealtime || requireDistinct)) return false
     if (system && !nativeTurn.awaitingFinal) userSpeaking(true)
-    logVoice("stt.bargeIn", "stable candidate pauses spoken playback and keeps the current capture", mapOf("pipeline" to batchChatPipelineVersion))
+    logVoice("stt.bargeIn", "stable candidate pauses spoken playback and keeps the current capture", mapOf("cue" to logPreview(candidate, 48), "nearEnd" to capture.hasNearEndSpeech(), "quietSpeech" to capture.hasQuietSpeech(), "pipeline" to batchChatPipelineVersion))
     interruptPlaybackForUserSpeech(text)
     return false
   }
@@ -964,7 +964,6 @@ class VoiceAlarmActivity : Activity() {
 
   private fun cloudUserSpeaking(session: Int, active: Boolean) = runOnUiThread {
     if (!destroyed && cloudSttActive && cloudSttSession == session) {
-      if (active && !usingBundled && VoiceAlarmRingingService.outputKind() == "quiet") speechCommit.progress(nowUptime())
       cloudUserSpeechActive = active
       userSpeaking(active)
       if (active && requestedTurn) listenWindow.activity(nowUptime())
@@ -1585,7 +1584,7 @@ class VoiceAlarmActivity : Activity() {
           if (capture?.isPlaybackDraft(text, VoiceAlarmRingingService.playbackTextSnapshot()) == true) return
           if (!nativeTurn.awaitingFinal && VoiceAlarmRingingService.outputKind() == "quiet") userSpeaking(true)
           nativeTurn.partial(text, nowUptime())
-          if (VoiceAlarmRingingService.outputKind() == "quiet") speechCommit.progress(nowUptime())
+          if (VoiceAlarmRingingService.outputKind() == "quiet") speechCommit.progress(nowUptime(), text)
           if (!nativeTurn.awaitingFinal && pauseOnStableCue(text, capture)) return
           if (requestedTurn) listenWindow.activity(nowUptime())
           nativeTurn.notePlayback(currentVoiceSources())
@@ -1708,7 +1707,7 @@ class VoiceAlarmActivity : Activity() {
           val output = VoiceAlarmRingingService.outputKind()
           nativeCapture?.noteNativeLevel(voiced, output, nowUptime())
           if (nativeTurn.ready && nativeSignal.detected && voiced) {
-            if (output == "quiet") { userSpeaking(true); speechCommit.progress(nowUptime()) }
+            if (output == "quiet") userSpeaking(true)
             listeningStartedAt = System.currentTimeMillis()
             if (requestedTurn) listenWindow.activity(nowUptime())
           }
@@ -1889,8 +1888,7 @@ class VoiceAlarmActivity : Activity() {
             turn.notePcmVoice(voiced, count, level.rms, level.peak)
             // Every byte below goes into the decoder, including low-level music and TTS tails.
             turn.noteAcceptedFrame()
-            if (Build.VERSION.SDK_INT >= 33 && nativeRecovery.localReason == VoiceAlarmNativeRecovery.LocalReason.STANDBY)
-              audio.append(buffer, count, voiced || previousDraft.isNotEmpty())
+            audio.append(buffer, count, voiced || previousDraft.isNotEmpty())
             val shouldMute = mute.frame(nowUptime(), voiced && (turn.frameOutput == "quiet" || speechRecognized),
               recognizedVoice = speechRecognized && turn.frameOutput == "quiet")
             if (shouldMute != muting) { muting = shouldMute; cloudUserSpeaking(session, muting) }
@@ -1920,14 +1918,19 @@ class VoiceAlarmActivity : Activity() {
               val evidence = source.endpoint()
               val pcm = if (evidence.quietSpeech && !evidence.spokenPlayback &&
                   !evidence.isPlaybackEcho(text) && !isLocalCommand(text)) audio.finish() else ByteArray(0)
+              val checkCommand = pcm.isNotEmpty() && !evidence.hasPlaybackOverlap && VoiceAlarmCommands.needsStopVerification(text)
+              val verifiedStop = checkCommand && VoiceAlarmOfflineSpeech.confirmStop(applicationContext, pcm)
+              if (checkCommand) logVoice("stt.command.replay", "checked ambiguous local command against captured audio",
+                mapOf("segment" to id, "verified" to verifiedStop, "pcmBytes" to pcm.size))
               audio = VoiceAlarmEndpointAudio()
               turn = capture(); wakeCapture = turn; previousDraft = ""; speechRecognized = false
               runOnUiThread {
                 if (!current() || !evidence.belongsTo(captureWindowId)) return@runOnUiThread
                 if (offlineDraftWindow == evidence.windowId) offlineDraftWindow = null
                 if (evidence.hasPlaybackOverlap || evidence.quietSpeech || evidence.localWake) {
-                  val recording = if (systemSegments.size < 3) pcm else ByteArray(0)
-                  systemSegments.addLast(SystemSegment(recording, text, evidence, draft, id, weakLocal))
+                  val recording = if (Build.VERSION.SDK_INT >= 33 && nativeRecovery.localReason == VoiceAlarmNativeRecovery.LocalReason.STANDBY && systemSegments.size < 3) pcm else ByteArray(0)
+                  systemSegments.addLast(if (verifiedStop) SystemSegment(ByteArray(0), "关闭闹钟", evidence, "", id, false)
+                    else SystemSegment(recording, text, evidence, draft, id, weakLocal))
                   deliverSystemSegments()
                 }
               }
@@ -1946,7 +1949,7 @@ class VoiceAlarmActivity : Activity() {
                 if (requestedTurn) listenWindow.activity(nowUptime())
                 if (source.hasQuietSpeech() && !source.containsSpokenFrames()) {
                   offlineDraftWindow = source.windowId
-                  speechCommit.progress(nowUptime())
+                  speechCommit.progress(nowUptime(), text)
                   showDictation(text)
                 }
               }
@@ -3481,7 +3484,7 @@ class VoiceAlarmActivity : Activity() {
             if (!streamActive.get() || cloudSttSession != session || destroyed) return@runOnUiThread
             if (sources.isPlaybackDraft(text, VoiceAlarmRingingService.playbackTextSnapshot()) ||
                 pauseOnStableCue(text, sources)) return@runOnUiThread
-            if (sources.hasQuietSpeech()) speechCommit.progress(nowUptime())
+            if (sources.hasQuietSpeech()) speechCommit.progress(nowUptime(), text)
             transcriptView?.text = if (isPlaybackActiveForSpeechGate()) {
               "xAI 识别候选：$text\n（播报中，稍后先做回声过滤，再决定是否作为用户语音…）"
             } else {
@@ -3689,7 +3692,7 @@ class VoiceAlarmActivity : Activity() {
                 sources.windowId != captureWindowId || waitingForQuiet || aiBusy) return@runOnUiThread
             if (sources.isPlaybackDraft(update.text, VoiceAlarmRingingService.playbackTextSnapshot()) ||
                 pauseOnStableCue(update.text, sources, iflytekRealtime = true)) return@runOnUiThread
-            if (sources.hasQuietSpeech()) { speechCommit.progress(nowUptime()); showDictation(update.text) }
+            if (sources.hasQuietSpeech()) { speechCommit.progress(nowUptime(), update.text); showDictation(update.text) }
           }
         }
       }
@@ -4781,6 +4784,13 @@ class VoiceAlarmActivity : Activity() {
     }
     if (evidence.localWake && VoiceAlarmSpeechPolicy.normalized(text).length <= 4 &&
         !VoiceAlarmConversationGate.canPauseForSpeech(text) && !isLocalCommand(text)) return
+    if (system && finalChunk && VoiceAlarmCommands.needsStopVerification(text)) {
+      if (evidence.quietSpeech && !evidence.spokenPlayback && !evidence.isPlaybackEcho(text)) {
+        startRequestedTurn(ListenReason.RETRY, keepCapture = true)
+        transcriptView?.text = "没有听清闹钟指令，请再说一次。"
+      }
+      return
+    }
     val local = isLocalCommand(text)
     val armed = (requestedTurn && listenReason?.automatic != true) || nowUptime() < conversationActiveUntil
     val overlapConfirmed = evidence.quietSpeech || (reliable && !local && evidence.matchesConfirmedCue(text))
@@ -4865,13 +4875,13 @@ class VoiceAlarmActivity : Activity() {
       !VoiceAlarmRingingService.isMusicIntroPending())
     val endpoint = endpointingConfig()
     val completeQuestion = reliable && endpoint.preset in setOf("fast", "balanced") &&
-      endpoint.continuationMs <= 10000L && VoiceAlarmConversationGate.isCompleteShortQuestion(combined)
+      endpoint.continuationMs <= 10000L && VoiceAlarmConversationGate.readyAfterShortPause(decision.text)
     val commitDelay = speechCommit.accept(endpoint.continuationMs, nowUptime(), submittedManually, completeQuestion)
     if (!reliable) {
       holdIncompleteSpeech("nonfinal_words", acceptedDraft = decision.text)
       return
     }
-    transcriptView?.text = if (submittedManually || completeQuestion) "你：${speechBuffer}" else "你：${speechBuffer}\n可以继续说"
+    transcriptView?.text = if (submittedManually || completeQuestion) "你：${speechBuffer}" else "你：${speechBuffer}\n停顿后将自动发送"
     logVoice("stt.commit.wait", "holding transcript for continuation", mapOf("delayMs" to commitDelay, "completeShortQuestion" to completeQuestion, "segmentChars" to decision.text.length, "totalChars" to combined.length, "manual" to submittedManually))
     scheduleBufferedSpeechProcessing(commitDelay)
   }

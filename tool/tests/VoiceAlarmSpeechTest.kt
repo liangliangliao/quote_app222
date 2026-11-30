@@ -22,6 +22,25 @@ fun main() {
     commit.progress(900)
     check(commit.remaining(900) == 10000L)
   }
+  scenario("final follow-ups, stalled callbacks and misheard stop commands") {
+    for (question in listOf("美国时间呢？", "美国。美国今天是星期几？", "谢谢", "推荐一部电影给我"))
+      check(VoiceAlarmConversationGate.readyAfterShortPause(question))
+    check(!VoiceAlarmConversationGate.readyAfterShortPause("我想"))
+    val pending = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    pending.accept(10000, 0, false, true)
+    pending.progress(600, "那明天")
+    pending.progress(9000, "那明天")
+    check(pending.remaining(10600) == 0L)
+    check(pending.nextCheckDelay(31000, true, 123L) == 0L)
+    check(VoiceAlarmCommands.needsStopVerification("关闭弄中关闭我总"))
+    check(!VoiceAlarmCommands.isStop("关闭弄中关闭我总"))
+    check(!VoiceAlarmCommands.needsStopVerification("别关闭闹钟"))
+    val capture = VoiceAlarmCapture(1, true, "voice", 4)
+    repeat(20) { capture.notePcmVoice(true, 640, rms = 1600, peak = 6000) }
+    val source = listOf("美国时间今天的几条新闻")
+    check(!capture.confirmedPause("整个地区收到提醒？", 100, source, requireDistinctSpeech = true))
+    check(!capture.confirmedPause("整个地区收到提醒？", 500, source, requireDistinctSpeech = true))
+  }
   scenario("only an independently verified stop can close an alarm during narration") {
     val ref = VoiceAlarmPlaybackReference.Snapshot(listOf("早上好，新的一天开始了"))
     check(VoiceAlarmCommands.verifiedRecordedStop("早上好新关闭闹钟", ref))
