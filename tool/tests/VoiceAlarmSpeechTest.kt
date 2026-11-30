@@ -14,6 +14,7 @@ fun main() {
   }
   scenario("complete weekday questions have a short silence deadline and real continuation restores the longer window") {
     check(VoiceAlarmConversationGate.isCompleteShortQuestion("今天星期几？"))
+    check(VoiceAlarmConversationGate.isCompleteShortQuestion("今天是多少号？"))
     check(!VoiceAlarmConversationGate.isCompleteShortQuestion("今天星期几，还有"))
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
     check(commit.accept(10000, 100, false, completeQuestion = true) == 1300L)

@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v69"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v70"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private var traceAlarm = System.currentTimeMillis()
@@ -1193,9 +1193,11 @@ class VoiceAlarmActivity : Activity() {
       startRequestedTurn(ListenReason.RETRY)
       if (speechBuffer.isBlank()) {
         transcriptView?.text = "系统识别已接管，请继续说话。"
-      } else if (!speechCommit.manuallySubmitted) {
-        speechCommit.waitThrough(listenWindow.expiresAt)
-        transcriptView?.text = "你：${speechBuffer}\n已保留上半句，可以继续说。"
+      } else if (!speechCommit.needsReview) {
+        transcriptView?.text = "你：$speechBuffer"
+        logVoice("stt.commit.handoff", "preserved accepted transcript and original deadline",
+          mapOf("chars" to speechBuffer.length, "remainingMs" to speechCommit.remaining(nowUptime())))
+        scheduleBufferedSpeechProcessing(speechCommit.remaining(nowUptime()))
       }
     } else {
       stopCloudStt()
@@ -2142,7 +2144,19 @@ class VoiceAlarmActivity : Activity() {
         val reportIncomplete = VoiceAlarmIflytekAudio.shouldReportIncomplete(evidence, turn.draft)
         var finalText = if (turn.complete) turn.draft else ""
         var retryFailure = false
-        if (!turn.complete && turn.audio.isNotEmpty()) {
+        // An early server final can precede the last few captured frames. Decode the
+        // whole recording independently before trusting the server's shorter interval.
+        if (!turn.complete && turn.providerFinal && evidence.quietSpeech && !evidence.hasPlaybackOverlap &&
+            turn.finalizedPrefixBytes > 0 && turn.audio.size - turn.finalizedPrefixBytes in 1..12800 &&
+            VoiceAlarmConversationGate.isCompleteShortQuestion(turn.draft)) {
+          val local = decodeRetainedSpeech(turn.audio, evidence)
+          if (VoiceAlarmSpeechPolicy.normalized(local) == VoiceAlarmSpeechPolicy.normalized(turn.draft)) {
+            finalText = turn.draft
+            logVoice("stt.iflytek.confirmed", "full recording confirmed early final",
+              mapOf("tailBytes" to turn.audio.size - turn.finalizedPrefixBytes, "chars" to finalText.length))
+          }
+        }
+        if (!turn.complete && finalText.isBlank() && turn.audio.isNotEmpty()) {
           logVoice("stt.iflytek.recover", "retrying retained audio once", mapOf("reason" to turn.outcome, "pcmBytes" to turn.audio.size, "draftChars" to turn.draft.length))
           if (reportIncomplete) runOnUiThread {
             if (isCurrentIflytekSession(turns) && turn.evidence.belongsTo(captureWindowId)) {

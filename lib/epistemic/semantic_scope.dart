@@ -545,7 +545,9 @@ class SemanticScope {
     }
 
     List<ScopeReference> linkRefs(String from, String to, dynamic raw) {
-      final references = completed([from, to], refs(raw));
+      // Version 6 permits locating a missing side from its canonical node.
+      final supplied = refs(raw);
+      final references = inputVersion >= 6 ? completed([from, to], supplied) : supplied;
       coverSources([from, to], references);
       return references;
     }
@@ -555,7 +557,11 @@ class SemanticScope {
     for (final entry in items('propositions', 80).indexed) {
       attempt('propositions[${entry.$1}]', () {
         final m = insightObject(entry.$2);
-        var evidence = referenceTable[insightText(m, 'evidence_ref')]?.excerpt ??
+        final evidenceId = insightText(m, 'evidence_ref');
+        if (evidenceId.isNotEmpty && !referenceTable.containsKey(evidenceId)) {
+          throw const FormatException('命题引用了无效的依据身份');
+        }
+        var evidence = referenceTable[evidenceId]?.excerpt ??
             insightText(m, 'evidence');
         final conclusion = insightText(m, 'conclusion');
         if ((evidence.isEmpty || !sources.any((s) => s.text.contains(evidence))) &&
@@ -829,8 +835,7 @@ class SemanticScope {
                 written.isNotEmpty &&
                 PropositionConsistency.normalize(written) !=
                     PropositionConsistency.normalize(node.definition)) {
-              // A rewording must not redefine the concept, so the node's own
-              // definition is the criterion. The substitution is recorded as a note.
+              if (inputVersion < 6) throw FormatException('成员判准与概念「${node.label}」的原定义不一致');
               issues.add(AnalysisIssue('relations[${entry.$1}].criterion_$suffix',
                   '成员判准已统一为概念「${node.label}」的原定义，模型改写的判准未采用。',
                   retryable: false));
@@ -848,7 +853,7 @@ class SemanticScope {
           }
           if (declaredIds.length == 2 && declaredIds.every(nodes.containsKey)) {
             final shared = {for (final id in declaredIds) nodes[id]!.universe};
-            if (shared.length == 1 && shared.single.isNotEmpty) {
+            if (shared.length == 1 && shared.single.isNotEmpty && (inputVersion >= 6 || insightText(scopeMap, 'universe').isEmpty)) {
               scopeMap['universe'] = shared.single;
             }
           }
@@ -904,8 +909,11 @@ class SemanticScope {
         }
         var statement = insightText(m, 'statement');
         var status = insightText(m, 'status');
-        // An analytic scope is a definition; labelling it so only lowers the claim.
-        if (scope?.basisKind == 'analytic_definition' && status != 'definition' && status != 'unknown') status = 'definition';
+        // Preserve the distinction between a supplied definition and a claim about the source.
+        if (scope?.basisKind == 'analytic_definition') {
+          if (status == 'text_claim') throw const FormatException('分析性范围不能冒充原句主张');
+          if (status == 'interpretation') status = 'definition';
+        }
         if (statement.isEmpty && scope != null) statement = scope.justification;
         if (statement.isEmpty ||
             !['text_claim', 'interpretation', 'definition', 'unknown']
