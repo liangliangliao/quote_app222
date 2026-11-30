@@ -267,8 +267,7 @@ object VoiceAlarmWakePhrase {
   fun admits(before: VoiceAlarmFrameStamp, after: VoiceAlarmFrameStamp): Boolean =
     before.windowId == after.windowId && before.spokenEpoch == after.spokenEpoch &&
       listOf(before, after).all { stamp ->
-        (!stamp.spokenOutput || stamp.playback.active.isNotEmpty() || stamp.playback.recent.isNotEmpty()) &&
-          absentFrom(stamp.playback)
+        !stamp.spokenOutput || stamp.playback.active.isNotEmpty() || stamp.playback.recent.isNotEmpty()
       }
 
   fun absentFrom(reference: VoiceAlarmPlaybackReference.Snapshot) =
@@ -317,7 +316,7 @@ object VoiceAlarmConversationGate {
   private val reportedSpeech = Regex("^(?:[我你他她您]们?|大家|有人|别人)?(?:已经|早就|也)?(?:不知道|知道|记得|听说|在讨论|问过|告诉过|说过|想知道)")
   private val indefinite = Regex("^(?:无论|不管|随便).+|.+(?:都可以|都行|都一样|都没关系)$")
   private val directRequest = Regex("^(?:请问|请?推荐|给我推荐|能帮我|请?(?:帮我|提醒我|告诉我|介绍一下|解释一下|说说|讲讲|查一下|搜一下)).+|^(?:继续说|继续讲|接着说|接着讲|换一个|陪我聊聊|跟我聊聊|我(?:已经|刚)?(?:起床|起来|醒)了)$")
-  private val shortQuestion = Regex("^(?:(?:现在)?几点(?:钟|了)?|(?:今天|明天)?(?:星期几|周几|几号|下雨吗)|今天天气)[啊呀呢]?$")
+  private val shortQuestion = Regex("^(?:(?:现在)?几点(?:钟|了)?|(?:今天|明天|昨天)?(?:是)?(?:星期几|周几|几号|下雨吗)|今天天气)[啊呀呢]?$")
   private val wakeWords = listOf("闹钟助手", "小名小名", "你好ai", "ai助手")
 
   // In a mixed transcript, an explicit wake phrase can only open a quiet turn.
@@ -387,6 +386,7 @@ object VoiceAlarmConversationGate {
       ((specificRequest(text, minimumLength = 5) || VoiceAlarmCommands.isStop(text)) && distinctFromSpoken(text, sources))
   }
 
+  private val requestStart = Regex("闹钟助手|请问|今天|明天|现在|为什么|能不能|推荐")
   private val spokenClauses = Regex("""[。，！？、；：,.!?;:\n]+""")
 
   /** An ASR segment can start with an audible clause, then continue with the user's question.
@@ -396,6 +396,17 @@ object VoiceAlarmConversationGate {
     if (references.isEmpty()) return raw
     val normalized = VoiceAlarmSpeechPolicy.normalized(raw)
     if (normalized.length < 8) return raw
+    // An interruption can start in the middle of a spoken clause. Only split where
+    // the entire preceding text belongs to the speaker and the question is distinct.
+    for (match in requestStart.findAll(raw)) {
+      val prefix = VoiceAlarmSpeechPolicy.normalized(raw.substring(0, match.range.first))
+      if (prefix.length < 3 || listOf("不", "别", "没", "说", "问").any { it in prefix }) continue
+      val tail = raw.substring(match.range.first)
+      if (references.any { prefix in VoiceAlarmSpeechPolicy.normalized(it) } &&
+          specificRequest(tail) && distinctFromSpoken(tail, references) &&
+          !VoiceAlarmSpeechPolicy.isEcho(tail, references, true, partial = true) &&
+          !VoiceAlarmSpeechPolicy.isEcho(raw, references, true)) return tail
+    }
     var lead = 0
     for (source in references) {
       val spoken = StringBuilder()
@@ -691,6 +702,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     val references = (sources + recentSources + current.active + current.recent).distinct()
     return VoiceAlarmSpeechPolicy.isEcho(text, references, references.isNotEmpty(), partial = true)
   }
+  @Synchronized fun containsSpokenFrames() = spokenPlayback
   @Synchronized fun hasQuietSpeech() = quietSpeech
   @Synchronized fun hasNearEndSpeech() = nearEndSpeech
   @Synchronized fun hasRecentNearEndSpeech() = nearEndHangoverMs > 0L

@@ -12,6 +12,14 @@ fun main() {
     passed++
     println("PASS $name")
   }
+  scenario("only an independently verified stop can close an alarm during narration") {
+    val ref = VoiceAlarmPlaybackReference.Snapshot(listOf("早上好，新的一天开始了"))
+    check(VoiceAlarmCommands.verifiedRecordedStop("早上好新关闭闹钟", ref))
+    for (words in listOf("不要关闭闹钟", "你可以说关闭闹钟", "关闭闹钟是什么意思", "工地共等录中"))
+      check(!VoiceAlarmCommands.verifiedRecordedStop(words, ref))
+    check(!VoiceAlarmCommands.verifiedRecordedStop("关闭闹钟", ref.copy(recent = listOf("不要把闹钟关掉"))))
+    check(VoiceAlarmConversationGate.userSpeechAfterPlayback("早上好新今天是星期几啊", ref.active) == "今天是星期几啊")
+  }
   scenario("a pause and a slow second final produce a single complete request") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
     commit.accept(10000L, 1000L, false)

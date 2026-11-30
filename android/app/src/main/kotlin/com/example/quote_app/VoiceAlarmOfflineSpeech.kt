@@ -30,7 +30,7 @@ internal object VoiceAlarmOfflineSpeech {
     val acousticModel = acquire(context)
     try {
       val decoder = if (wakeOnly) Recognizer(acousticModel, 16000f,
-        """["闹钟 助手","关闭 闹钟","暂停 播报","[unk]"]""") else Recognizer(acousticModel, 16000f)
+        """["闹钟 助手","关闭 闹钟","不要 关闭 闹钟","别 关闭 闹钟","怎么 关闭 闹钟","暂停 播报","[unk]"]""") else Recognizer(acousticModel, 16000f)
       decoder.use { it.setWords(true); block(it) }
     } finally { release() }
   }
@@ -96,12 +96,15 @@ internal object VoiceAlarmOfflineSpeech {
 }
 
 /** Independent wake grammar sees the same PCM as the selected provider, before its VAD/network.
- * It can only open a listening turn. It never transcribes questions or executes commands. */
+ * A stop candidate also needs independent full-vocabulary verification on the retained PCM. */
 internal class VoiceAlarmWakeDetector(private val context: Context,
                                      private val onWake: (VoiceAlarmFrameStamp) -> Unit,
                                      private val onReady: () -> Unit,
-                                     private val onError: (Throwable) -> Unit) : AutoCloseable {
-  private data class Audio(val pcm: ByteArray, val stamp: VoiceAlarmFrameStamp, val sequence: Long)
+                                     private val onError: (Throwable) -> Unit,
+                                     private val onStopCandidate: (VoiceAlarmFrameStamp) -> Unit = {},
+                                     private val onVerifiedStop: (VoiceAlarmFrameStamp) -> Unit = {},
+                                     private val onStopCheck: (String, Boolean) -> Unit = { _, _ -> }) : AutoCloseable {
+  private data class Audio(val pcm: ByteArray, val stamp: VoiceAlarmFrameStamp, val sequence: Long, val stable: Boolean)
   private val frames = ArrayBlockingQueue<Audio>(600) // 12 s for the cold model load on slower phones
   private var sequence = 0L
   @Volatile private var stopped = false
@@ -110,19 +113,62 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
   // Called by the sole microphone reader with an immutable frame. Never block the recorder.
   @Synchronized fun offer(pcm: ByteArray, before: VoiceAlarmFrameStamp, after: VoiceAlarmFrameStamp) {
     val number = ++sequence
-    if (stopped || !VoiceAlarmWakePhrase.admits(before, after)) return
-    val frame = Audio(pcm, after, number)
+    if (stopped || before.windowId != after.windowId) return
+    val frame = Audio(pcm, after, number, VoiceAlarmWakePhrase.admits(before, after))
     if (!frames.offer(frame)) { frames.clear(); frames.offer(frame) }
   }
 
   private fun run() {
     try {
       VoiceAlarmOfflineSpeech.decode(context, wakeOnly = true) { decoder ->
-        val wake = VoiceAlarmWakeDecoder(decoder)
+        val history = ArrayDeque<ByteArray>()
+        var historyBytes = 0
+        var previous: Audio? = null
+        var candidate: VoiceAlarmFrameStamp? = null
+        var lastRef: VoiceAlarmPlaybackReference.Snapshot? = null
+        var stopAllowed = true
+        var trailingBytes = 0
+        val wake = VoiceAlarmWakeDecoder(decoder) { stamp ->
+          if (candidate == null && VoiceAlarmCommands.stopAbsentFrom(stamp.playback)) {
+            candidate = stamp
+            trailingBytes = 0
+            onStopCandidate(stamp)
+          }
+        }
         if (!stopped) onReady()
         while (!stopped) {
           val frame = frames.take()
-          if (wake.accept(frame.pcm, frame.stamp, frame.sequence)) onWake(frame.stamp)
+          if (lastRef != frame.stamp.playback) {
+            lastRef = frame.stamp.playback
+            stopAllowed = VoiceAlarmCommands.stopAbsentFrom(frame.stamp.playback)
+          }
+          val last = previous
+          previous = frame
+          if (last == null || last.sequence + 1 != frame.sequence || last.stamp.windowId != frame.stamp.windowId ||
+              !stopAllowed ||
+              (frame.stamp.output == "voice" && last.stamp.spokenEpoch != frame.stamp.spokenEpoch)) {
+            history.clear(); historyBytes = 0; candidate = null
+          }
+          history.addLast(frame.pcm)
+          historyBytes += frame.pcm.size
+          val pending = candidate
+          if (pending == null) {
+            while (historyBytes > 3 * 32000) historyBytes -= history.removeFirst().size
+          } else {
+            trailingBytes += frame.pcm.size
+            if (trailingBytes >= 44800) {
+              val recording = java.io.ByteArrayOutputStream(historyBytes)
+              history.forEach { recording.write(it) }
+              val words = VoiceAlarmOfflineSpeech.transcribe(context, recording.toByteArray())
+              candidate = null
+              val verified = VoiceAlarmCommands.verifiedRecordedStop(words, pending.playback)
+              if (!stopped) {
+                onStopCheck(words, verified)
+                if (verified) onVerifiedStop(pending)
+              }
+            }
+          }
+          if (frame.stable && wake.accept(frame.pcm, frame.stamp, frame.sequence)) onWake(frame.stamp)
         }
       }
     } catch (_: InterruptedException) {
@@ -135,7 +181,9 @@ internal class VoiceAlarmWakeDetector(private val context: Context,
   @Synchronized override fun close() { stopped = true; frames.clear(); worker.interrupt() }
 }
 
-internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer) {
+internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer,
+                                    private val onStopCandidate: (VoiceAlarmFrameStamp) -> Unit = {}) {
+  private var stopHits = 0
   private var window = -1L
   private var spokenEpoch = -1L
   private var lastSequence = -1L
@@ -147,6 +195,7 @@ internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer) {
     if (window != stamp.windowId || spokenEpoch != stamp.spokenEpoch || sequence != lastSequence + 1) {
       decoder.reset()
       partialBytes = 0
+      stopHits = 0
       hits = 0
       fired = false
     }
@@ -162,7 +211,12 @@ internal class VoiceAlarmWakeDecoder(private val decoder: Recognizer) {
     if (!final && partialBytes < 5120) return false
     partialBytes = 0
     val result = JSONObject(if (final) decoder.result else decoder.partialResult)
-    val detected = VoiceAlarmWakePhrase.containsTokens(result.optString(if (final) "text" else "partial"))
+    val hypothesis = result.optString(if (final) "text" else "partial")
+    val stopOnly = hypothesis.trim().removePrefix("[unk] ").trim() == "关闭 闹钟"
+    stopHits = if (stopOnly) stopHits + 1 else 0
+    if (stopOnly && stopHits == 1) onStopCandidate(stamp)
+    if (final) stopHits = 0
+    val detected = VoiceAlarmWakePhrase.containsTokens(hypothesis)
     hits = if (detected) hits + 1 else 0
     val words = result.optJSONArray("result")
     val confident = final && words != null && (1 until words.length()).any { i ->

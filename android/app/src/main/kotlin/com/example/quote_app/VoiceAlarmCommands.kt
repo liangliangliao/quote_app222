@@ -43,6 +43,25 @@ object VoiceAlarmCommands {
     return phrases.size > 1 && phrases.all(::command)
   }
 
+  private val spokenStop = Regex("(?:关闭|关掉|停止|取消|结束).{0,5}(?:闹钟|闹铃|铃声)|(?:闹钟|闹铃|铃声).{0,5}(?:关闭|关掉|停止|取消)")
+
+  fun stopAbsentFrom(ref: VoiceAlarmPlaybackReference.Snapshot) = (ref.active + ref.recent).none {
+    val words = VoiceAlarmSpeechPolicy.normalized(it)
+    spokenStop.containsMatchIn(words)
+  }
+
+  // The unrestricted decoder must independently hear the whole command. Permit only
+  // a verbatim speaker prefix before it. Never trim unknown words, negations or a suffix.
+  fun verifiedRecordedStop(text: String, ref: VoiceAlarmPlaybackReference.Snapshot): Boolean {
+    if (!stopAbsentFrom(ref)) return false
+    val words = VoiceAlarmSpeechPolicy.normalized(text)
+    if (!words.endsWith("关闭闹钟")) return false
+    val lead = words.removeSuffix("关闭闹钟")
+    if (lead.isEmpty() || lead == "闹钟助手") return true
+    if (lead.length < 3 || listOf("别", "不", "没", "勿", "莫", "说", "如何", "怎么").any { it in lead }) return false
+    return ref.active.any { lead in VoiceAlarmSpeechPolicy.normalized(it) }
+  }
+
   fun isExplicitAlarmStop(text: String): Boolean =
     isStop(text) && VoiceAlarmSpeechPolicy.normalized(VoiceAlarmConversationGate.withoutAddress(text.trim())).contains("闹钟")
 

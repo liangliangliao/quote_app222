@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v67"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v68"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private var traceAlarm = System.currentTimeMillis()
@@ -465,7 +465,7 @@ class VoiceAlarmActivity : Activity() {
     microsoftTtsUnavailable = false
     replyAllowsFollowUp = false
     nativeRecovery = VoiceAlarmNativeRecovery()
-    preferLiveSystem = false
+    recordedSystemUnsupported = false
     systemRetryAt = 0L
     lastLocalWakeAt = -10000L
     lastNativeReadyAt = null
@@ -817,10 +817,9 @@ class VoiceAlarmActivity : Activity() {
     if ((addressedBody == candidate || addressedBody.isBlank()) && capture.confirmedWake(text, nowUptime(), playback)) {
       logVoice("stt.bargeIn.wake", "wake phrase opened a quiet turn during spoken playback",
         mapOf("pipeline" to batchChatPipelineVersion))
-      if (listenReason != ListenReason.MANUAL) startRequestedTurn(keepCapture = true)
+      if (listenReason != ListenReason.MANUAL || VoiceAlarmRingingService.outputKind() == "voice") startRequestedTurn(keepCapture = true)
       return true
     }
-    if (aiBusy || speechBuffer.isNotBlank()) return false
     val sources = playback.active
     val system = capture === nativeCapture
     if (sources.isEmpty() || (!speaking && !alarmVoicePlaying && VoiceAlarmRingingService.liveVoiceText == null) ||
@@ -1044,7 +1043,22 @@ class VoiceAlarmActivity : Activity() {
   private var localWake: VoiceAlarmWakeDetector? = null
   @Volatile private var wakeCapture: VoiceAlarmCapture? = null
   private var lastLocalWakeAt = -10000L
-  private var preferLiveSystem = false
+  private val inputPrefs by lazy { createDeviceProtectedStorageContext().getSharedPreferences("alarm_input_profiles", MODE_PRIVATE) }
+  private fun inputRouteKey(): String {
+    val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    return audio.getDevices(AudioManager.GET_DEVICES_INPUTS).map { it.type }.distinct().sorted().joinToString("_")
+  }
+  private fun rememberInput(profile: VoiceAlarmIflytekInputRecovery.Profile?) {
+    if (profile == null) return
+    val key = inputRouteKey()
+    if (inputPrefs.getString(key, null) != profile.name) inputPrefs.edit().putString(key, profile.name).apply()
+  }
+  private fun lastWorkingInput(): VoiceAlarmIflytekInputRecovery.Profile {
+    val key = inputPrefs.getString(inputRouteKey(), null)
+    return VoiceAlarmIflytekInputRecovery.Profile.values().firstOrNull { it.name == key }
+      ?: VoiceAlarmIflytekInputRecovery.Profile.COMMUNICATION
+  }
+  private var recordedSystemUnsupported = false
   private var nativeRetryAt = 0L
   private var nativeSignal = VoiceAlarmNativeSignal()
   private var nativeStartedAt = 0L
@@ -1361,12 +1375,31 @@ class VoiceAlarmActivity : Activity() {
               stamp.windowId == captureWindowId &&
               (stamp.spokenEpoch == VoiceAlarmRingingService.spokenOutputEpoch || nowUptime() - stamp.capturedAt in 0L..2000L) &&
               VoiceAlarmWakePhrase.absentFrom(VoiceAlarmRingingService.playbackTextSnapshot())) {
+            if (usingBundled) rememberInput(input)
             lastLocalWakeAt = nowUptime()
             wakeCapture?.takeIf { it.windowId == stamp.windowId }?.noteLocalWake()
             logVoice("stt.bargeIn.localWake", "local wake phrase on microphone input",
               mapOf("window" to stamp.windowId, "output" to stamp.output))
             if (listenReason != ListenReason.MANUAL || stamp.output == "voice")
               startRequestedTurn(keepCapture = true)
+          }
+        }
+      }, onStopCandidate = { stamp ->
+        runOnUiThread {
+          if (!destroyed && !closingAlarm && session == cloudSttSession && stamp.windowId == captureWindowId &&
+              stamp.spokenEpoch == VoiceAlarmRingingService.spokenOutputEpoch && VoiceAlarmRingingService.pauseReminderForListening()) {
+            logVoice("stt.command.probe", "briefly paused reminder to verify a stop command")
+          }
+        }
+      }, onStopCheck = { words, verified ->
+        logVoice("stt.command.check", "local stop verification", mapOf("session" to session,
+          "heard" to logPreview(words, 48), "verified" to verified, "source" to source))
+      }, onVerifiedStop = { stamp ->
+        runOnUiThread {
+          if (!destroyed && !closingAlarm && session == cloudSttSession && stamp.windowId == captureWindowId &&
+              VoiceAlarmCommands.stopAbsentFrom(VoiceAlarmRingingService.playbackTextSnapshot())) {
+            logVoice("stt.command.verified", "independent local decoders agreed on an explicit stop")
+            handleSpeech("关闭闹钟")
           }
         }
       }, onReady = { logVoice("stt.wake.ready", "local wake decoder ready",
@@ -1699,7 +1732,7 @@ class VoiceAlarmActivity : Activity() {
 
   private fun needsLiveSystemAfterWake() =
     nativeRecovery.localReason == VoiceAlarmNativeRecovery.LocalReason.STANDBY &&
-      (Build.VERSION.SDK_INT < 33 || preferLiveSystem)
+      Build.VERSION.SDK_INT < 33
 
   private data class SystemSegment(val pcm: ByteArray, val local: String, val evidence: VoiceAlarmCapture.Evidence,
                                    val draft: String, val segment: Long, val weakLocal: Boolean)
@@ -1740,7 +1773,7 @@ class VoiceAlarmActivity : Activity() {
         startVoiceAssistant()
       }
     }
-    if (Build.VERSION.SDK_INT < 33 || next.pcm.isEmpty() || preferLiveSystem || nowUptime() < systemRetryAt ||
+    if (Build.VERSION.SDK_INT < 33 || next.pcm.isEmpty() || recordedSystemUnsupported || nowUptime() < systemRetryAt ||
         !evidence.belongsTo(captureWindowId)) {
       systemSegments.removeFirst()
       deliver(next.local)
@@ -1753,7 +1786,11 @@ class VoiceAlarmActivity : Activity() {
       if (systemSegments.firstOrNull() !== next) return@recognize
       systemSegments.removeFirst()
       systemSegmentBusy = false
-      if (outcome == "input_not_consumed") preferLiveSystem = true
+      if (outcome == "input_not_consumed") {
+        recordedSystemUnsupported = true
+        logVoice("stt.native.keepCapture", "system service ignored supplied audio; continuing with the same recorder",
+          mapOf("source" to sharedCaptureAudioSource, "segment" to next.segment))
+      }
       if (outcome != "android_pcm") systemRetryAt = nowUptime() + 30000L
       logVoice("stt.native.recording", "system recognition of captured utterance", mapOf(
         "outcome" to outcome, "pcmBytes" to next.pcm.size, "localChars" to next.local.length,
@@ -1784,7 +1821,7 @@ class VoiceAlarmActivity : Activity() {
       try {
         // Start the mic before loading the decoder: the pump buffers the beginning of the turn.
         // Some services release their mic asynchronously after destroy().
-        val inputRecovery = VoiceAlarmIflytekInputRecovery(VoiceAlarmIflytekInputRecovery.Profile.COMMUNICATION)
+        val inputRecovery = VoiceAlarmIflytekInputRecovery(lastWorkingInput())
         fun acquireMic() = synchronized(this) {
           if (current()) obtainContinuousAudioRecord(playbackGuard = true, input = inputRecovery.profile) else null
         }
@@ -1874,6 +1911,7 @@ class VoiceAlarmActivity : Activity() {
             val source = turn
             if (final) {
               val weakLocal = VoiceAlarmOfflineSpeech.weakFinal(json)
+              if (!weakLocal && text.isNotBlank() && turn.hasQuietSpeech()) rememberInput(inputRecovery.profile)
               val draft = previousDraft
               val id = segment++
               samplesSinceChange = 0
@@ -1904,7 +1942,7 @@ class VoiceAlarmActivity : Activity() {
                 if (!current() || source.windowId != captureWindowId || waitingForQuiet) return@runOnUiThread
                 if (pauseOnStableCue(text, source, requireDistinct = true)) return@runOnUiThread
                 if (requestedTurn) listenWindow.activity(nowUptime())
-                if (source.hasQuietSpeech()) {
+                if (source.hasQuietSpeech() && !source.containsSpokenFrames()) {
                   offlineDraftWindow = source.windowId
                   speechCommit.progress(nowUptime())
                   showDictation(text)
@@ -2089,7 +2127,7 @@ class VoiceAlarmActivity : Activity() {
               if (isCurrentIflytekSession(turns) && evidence.belongsTo(captureWindowId) && !waitingForQuiet) {
                 logVoice("stt.bargeIn.wake", "provider-final wake phrase opened a quiet turn",
                   mapOf("pipeline" to batchChatPipelineVersion))
-                if (listenReason != ListenReason.MANUAL) startRequestedTurn(keepCapture = true)
+                if (listenReason != ListenReason.MANUAL || VoiceAlarmRingingService.outputKind() == "voice") startRequestedTurn(keepCapture = true)
               }
             } finally {
               if (turn.holdsWindow) turns.release(evidence.windowId)
@@ -4681,7 +4719,10 @@ class VoiceAlarmActivity : Activity() {
 
   private fun holdIncompleteSpeech(reason: String, draft: String = "", acceptedDraft: String = "", missingAudio: Boolean = false) {
     if (speechBuffer.isBlank() || speechCommit.manuallySubmitted) return
-    val unresolved = draft.isNotBlank() || acceptedDraft.isNotBlank() || missingAudio
+    val accepted = VoiceAlarmSpeechPolicy.normalized(speechBuffer.toString())
+    val fragment = VoiceAlarmSpeechPolicy.normalized(draft)
+    val redundantPartial = reason == "local_empty_final" && fragment.isNotEmpty() && accepted.endsWith(fragment)
+    val unresolved = (draft.isNotBlank() && !redundantPartial) || acceptedDraft.isNotBlank() || missingAudio
     if (!speechCommit.incomplete(acceptedDraft, unresolved)) {
       logVoice("stt.commit.empty", "empty endpoint preserved accepted speech", mapOf("reason" to reason,
         "acceptedChars" to speechBuffer.length, "remainingMs" to speechCommit.remaining(nowUptime())))
@@ -4772,7 +4813,7 @@ class VoiceAlarmActivity : Activity() {
         return
       }
       VoiceAlarmConversationGate.Route.OPEN_MIC -> {
-        if (listenReason != ListenReason.MANUAL) startRequestedTurn(keepCapture = true)
+        if (listenReason != ListenReason.MANUAL || VoiceAlarmRingingService.outputKind() == "voice") startRequestedTurn(keepCapture = true)
         return
       }
       VoiceAlarmConversationGate.Route.LOCAL -> {

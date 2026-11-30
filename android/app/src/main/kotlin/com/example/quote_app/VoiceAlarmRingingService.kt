@@ -1093,6 +1093,9 @@ class VoiceAlarmRingingService : Service() {
     reminderPausedForListening = true
     reminderOfferedQuietWindow = true
     notifyVoicePlaybackEnd()
+    // The detector may reject the phrase. Resume the same queued reminder in that case.
+    replayHandler.removeCallbacks(resumePausedReminder)
+    replayHandler.postDelayed(resumePausedReminder, 2200L)
     logVoice("voice.pauseForListening", "reminder paused for a clear microphone turn")
     return true
   }

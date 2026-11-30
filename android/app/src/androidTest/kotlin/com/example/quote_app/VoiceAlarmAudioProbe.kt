@@ -70,6 +70,43 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     check(events.poll(20, java.util.concurrent.TimeUnit.SECONDS) == 4L) { "quiet wake missed or duplicated" }
   }
 
+  val proposals = java.util.concurrent.LinkedBlockingQueue<Long>()
+  val stops = java.util.concurrent.LinkedBlockingQueue<Long>()
+  val checked = java.util.concurrent.LinkedBlockingQueue<String>()
+  val commandReady = java.util.concurrent.CountDownLatch(1)
+  VoiceAlarmWakeDetector(app, {}, { commandReady.countDown() }, { throw it },
+    { proposals.offer(it.windowId) }, { stops.offer(it.windowId) }, { words, _ -> checked.offer(words) }).use { detector ->
+    check(commandReady.await(20, java.util.concurrent.TimeUnit.SECONDS))
+    fun feed(id: Long, pcm: ByteArray, output: String, ref: VoiceAlarmPlaybackReference.Snapshot) {
+      val stamp = VoiceAlarmFrameStamp(id, id, output, playback = ref, spokenEpoch = if (output == "voice") 1 else 2)
+      for (i in pcm.indices step 640) detector.offer(pcm.copyOfRange(i, minOf(i + 640, pcm.size)), stamp, stamp)
+    }
+    val quoted = reference.copy(active = listOf("你可以说关闭闹钟来结束提醒"))
+    feed(1, audio("quote_stop") + silence, "voice", quoted)
+    feed(2, audio("negated_stop") + silence, "quiet", VoiceAlarmPlaybackReference.Snapshot())
+    val command = ByteBuffer.wrap(audio("stop")).order(ByteOrder.LITTLE_ENDIAN)
+    val track = ByteBuffer.wrap(prompt).order(ByteOrder.LITTLE_ENDIAN)
+    var paused = false
+    val tail = reference.copy(active = emptyList(), recent = reference.active)
+    for (ms in 0 until 3000 step 20) {
+      val chunk = ByteBuffer.allocate(640).order(ByteOrder.LITTLE_ENDIAN)
+      repeat(320) {
+        val nearby = if (ms >= 1000 && command.hasRemaining()) command.short * .75 else 0.0
+        val speaker = track.short * if (paused) 0.0 else .18
+        chunk.putShort((speaker + nearby).toInt().coerceIn(-32768, 32767).toShort())
+      }
+      feed(3, chunk.array(), if (paused) "quiet" else "voice", if (paused) tail else reference)
+      if (!paused) {
+        val id = proposals.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+        check(id == null || id == 3L) { "paused on a negation or on the speaker" }
+        paused = id != null
+      }
+    }
+    check(paused) { "single spoken stop did not pause reminder" }
+    feed(3, silence, "quiet", reference.copy(active = emptyList(), recent = reference.active))
+    check(stops.poll(20, java.util.concurrent.TimeUnit.SECONDS) == 3L) { "did not verify stop over the reminder: ${checked.toList()}" }
+  }
+
   // The device log had a live recorder returning exactly 38,400 zero bytes per
   // window. Drive the same input policy, then say the wake word only once on
   // the replacement source while the same reminder is still playing.
@@ -161,6 +198,12 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
       }
       return words.append(VoiceAlarmOfflineSpeech.text(recognizer.finalResult, true)).toString()
     }
+    val day = transcript("weekday")
+    val admitted = VoiceAlarmConversationGate.decide(day, emptyList(), mixed = true, final = true, reliable = true,
+      armed = true, localCommand = false, passive = false, overlapConfirmed = true)
+    check(day.contains("星期几") && admitted.route == VoiceAlarmConversationGate.Route.SEND) {
+      "weekday question did not survive offline recognition: $day / ${admitted.route}"
+    }
     fun route(text: String) = VoiceAlarmConversationGate.decide(text, reference.active, mixed = true,
       final = true, reliable = true, armed = false, localCommand = VoiceAlarmCommands.isStop(text), passive = true,
       spokenPlayback = true, playbackOverlap = VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN).route
@@ -199,7 +242,7 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     check(finals.singleOrNull()?.let {
       it.startsWith("请问") && it.contains("几点") && it.length <= 12 && route(it) == VoiceAlarmConversationGate.Route.SEND
     } == true) { "mixed audio did not yield one user-only question: $finals" }
-    outcome = "voice_audio wake, quoted wake, silence, stop and direct speech passed; " +
+    outcome = "voice_audio wake, weekday question, mixed stop, negated and quoted stop, silence and direct speech passed; " +
       "single wake after zero input; 7s pause, one submission: $recovered; " +
       "simulated interruption after ${pausedAt - 2000}ms, admitted only: ${finals.single()}"
   }
