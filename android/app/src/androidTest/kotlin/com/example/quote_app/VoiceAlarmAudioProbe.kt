@@ -163,7 +163,7 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     mixedTurn.noteLocalWake()
     mixedTurn.noteFrame(quiet, quiet)
     val clean = checkNotNull(mixedTurn.cleanSegmentAfterPlayback())
-    decoder.reset()
+    decoder.finalResult
     val question = audio("direct")
     decoder.acceptWaveForm(question, question.size)
     val words = VoiceAlarmOfflineSpeech.text(decoder.finalResult, true)

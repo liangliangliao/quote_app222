@@ -1887,7 +1887,8 @@ class VoiceAlarmActivity : Activity() {
               catch (e: java.io.IOException) { throw MicrophoneUnavailable(e.message ?: "microphone read failed") }
             if (count == VoiceAlarmPcmPump.NEXT_WINDOW || turn.windowId != captureWindowId) {
               offlineDraftWindow = null
-              decoder.reset(); turn = capture(); wakeCapture = turn; audio = VoiceAlarmEndpointAudio(leadInBytes = 38400); partialBytes = 0; previousDraft = ""; speechRecognized = false
+              decoder.finalResult
+              turn = capture(); wakeCapture = turn; audio = VoiceAlarmEndpointAudio(leadInBytes = 38400); partialBytes = 0; previousDraft = ""; speechRecognized = false
               samplesSinceChange = 0
               if (muting) { muting = false; cloudUserSpeaking(session, false) }
               continue
@@ -1918,7 +1919,8 @@ class VoiceAlarmActivity : Activity() {
               continue
             }
             turn.cleanSegmentAfterPlayback()?.let { clean ->
-              decoder.reset()
+              // Vosk reset keeps acoustic context; finalize to discard the old feature stream.
+              decoder.finalResult
               turn = clean
               wakeCapture = clean
               audio = VoiceAlarmEndpointAudio(leadInBytes = 38400)
@@ -1952,7 +1954,6 @@ class VoiceAlarmActivity : Activity() {
             val json = when { flush -> decoder.finalResult; final -> decoder.result; else -> decoder.partialResult }
             val text = VoiceAlarmOfflineSpeech.text(json, final)
             if (flush) {
-              decoder.reset()
               logVoice("stt.offline.flush", "stable partial reached endpoint", mapOf("segment" to segment, "chars" to text.length))
             }
             val source = turn
