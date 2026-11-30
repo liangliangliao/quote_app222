@@ -30,6 +30,8 @@ fun main() {
     val defaultEngine = VoiceAlarmRecordedInputs.Engine.DEFAULT
     val onDevice = VoiceAlarmRecordedInputs.Engine.ON_DEVICE
     check(inputs.next(0) { true } == defaultEngine)
+    inputs.result(defaultEngine, "error_7", 900)
+    check(inputs.next(950) { true } == defaultEngine)
     inputs.result(defaultEngine, "input_not_consumed", 1000)
     check(inputs.next(1100) { true } == onDevice)
     inputs.result(onDevice, "low_confidence", 1100)
@@ -92,6 +94,29 @@ fun main() {
     }
     rejects { VoiceAlarmIflytekRecovery.checkEmptyTail(ByteArray(64000), true) { "" } }
     rejects { VoiceAlarmIflytekRecovery.checkEmptyTail(ByteArray(26240), true) { throw java.io.IOException() } }
+  }
+  scenario("system PCM excludes mixer frames and requires both edges of a music-overlapped utterance") {
+    val audio = VoiceAlarmQuietAudio()
+    val speaker = ByteArray(640) { 0x64 }
+    val voice = ByteArray(640) { 0x37 }
+    val silence = ByteArray(640)
+    repeat(100) { audio.append(speaker, 640, quiet = false, voiced = true) }
+    repeat(12) { audio.append(silence, 640, quiet = true, voiced = false) }
+    repeat(25) { audio.append(voice, 640, quiet = true, voiced = true) }
+    repeat(200) { audio.append(silence, 640, quiet = true, voiced = false) }
+    repeat(20) { audio.append(speaker, 640, quiet = false, voiced = true) }
+    val clean = audio.finish()
+    check(clean.boundedByQuiet && clean.trailingMs == 4000L)
+    check(clean.pcm.contentEquals(ByteArray(12 * 640) + ByteArray(25 * 640) { 0x37 } + ByteArray(24 * 640)))
+
+    val clipped = VoiceAlarmQuietAudio()
+    clipped.append(speaker, 640, quiet = false, voiced = true, nearbyOverPlayback = true)
+    repeat(12) { clipped.append(silence, 640, quiet = true, voiced = false) }
+    repeat(25) { clipped.append(voice, 640, quiet = true, voiced = true) }
+    repeat(20) { clipped.append(silence, 640, quiet = true, voiced = false) }
+    check(!clipped.finish().boundedByQuiet)
+    repeat(20) { audio.append(voice, 640, quiet = true, voiced = true) }
+    check(!audio.finish().boundedByQuiet)
   }
   scenario("system recording retains the speech onset and continuation; close N-best hypotheses require corroboration") {
     val capture = VoiceAlarmEndpointAudio()

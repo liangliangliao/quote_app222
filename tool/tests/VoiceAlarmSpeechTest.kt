@@ -44,6 +44,7 @@ fun main() {
   scenario("a recorded pause is counted once and noise tokens cannot enter a conversation") {
     val ending = VoiceAlarmConversationGate::ending
     check(ending("美国时间目前是几点钟，然后星期几") == VoiceAlarmConversationGate.Ending.COMPLETE)
+    check(ending("现在离春节还有多少天") == VoiceAlarmConversationGate.Ending.COMPLETE)
     check(ending("美国时间目前是几点钟，然后") == VoiceAlarmConversationGate.Ending.CONTINUATION)
     check(ending("如果明天有时间。") == VoiceAlarmConversationGate.Ending.CONTINUATION)
     check(ending("如果明天有时间，就帮我查天气。") == VoiceAlarmConversationGate.Ending.COMPLETE)

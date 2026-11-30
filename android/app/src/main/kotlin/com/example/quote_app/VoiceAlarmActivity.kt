@@ -73,7 +73,7 @@ import java.io.File
 import java.io.DataOutputStream
 
 class VoiceAlarmActivity : Activity() {
-  private val batchChatPipelineVersion = "voice_turn_reliability_v73"
+  private val batchChatPipelineVersion = "voice_turn_reliability_v74"
   private val batchChatPipelineSummary = "持续收音、完整转写、云识别重试与系统识别兜底"
 
   private var traceAlarm = System.currentTimeMillis()
@@ -1756,8 +1756,11 @@ class VoiceAlarmActivity : Activity() {
     return true
   }
 
+  private enum class MusicOverlap { NONE, SEPARATED, UNRESOLVED }
+
   private data class SystemSegment(val pcm: ByteArray, val local: String, val evidence: VoiceAlarmCapture.Evidence,
-                                   val draft: String, val segment: Long, val weakLocal: Boolean)
+                                   val draft: String, val segment: Long, val weakLocal: Boolean,
+                                   val music: MusicOverlap = MusicOverlap.NONE)
   private var recordedSystem: VoiceAlarmSystemRecording? = null
   private val systemSegments = ArrayDeque<SystemSegment>()
   private var systemSegmentBusy = false
@@ -1769,6 +1772,23 @@ class VoiceAlarmActivity : Activity() {
     val evidence = next.evidence
     fun deliver(text: String, fromSystem: Boolean = false) {
       if (!evidence.belongsTo(captureWindowId)) return
+      val cleanReplayFailed = next.music == MusicOverlap.SEPARATED && !VoiceAlarmSpeechPolicy.isUsableTranscript(text)
+      if (next.music == MusicOverlap.UNRESOLVED || cleanReplayFailed) {
+        val candidate = if (VoiceAlarmSpeechPolicy.isUsableTranscript(text)) text else next.draft
+        logVoice("stt.native.musicReview", "music-overlapped result requires confirmation",
+          mapOf("segment" to next.segment, "quietSpeech" to evidence.quietSpeech, "chars" to candidate.length))
+        if (!aiBusy && !speaking && !alarmVoicePlaying && VoiceAlarmSpeechPolicy.isUsableTranscript(candidate) &&
+            (evidence.quietSpeech || (evidence.nearEndSpeech && VoiceAlarmConversationGate.canPauseForSpeech(candidate)))) {
+          if (evidence.quietSpeech) {
+            speechForReview = VoiceAlarmSpeechPolicy.appendSegment(speechBuffer.toString(), candidate)
+            holdIncompleteSpeech("music_overlap", candidate)
+          }
+          if (listenReason != ListenReason.RETRY) startRequestedTurn(ListenReason.RETRY, keepCapture = true)
+          transcriptView?.text = "刚才的话与背景音乐重叠，请在音乐暂停后再说一次。"
+        }
+        finishDictationDisplay()
+        return
+      }
       if (VoiceAlarmSpeechPolicy.hasUnknownWord(text)) {
         finishDictationDisplay()
         logVoice("stt.transcript.rejected", "discarded endpoint containing unknown words", mapOf("segment" to next.segment))
@@ -1809,15 +1829,16 @@ class VoiceAlarmActivity : Activity() {
           isAvailable = SpeechRecognizer::isOnDeviceRecognitionAvailable, createEngine = SpeechRecognizer::createOnDeviceSpeechRecognizer)
       }
       recordedSystem = replay
-      replay.recognize(next.pcm, next.local) { words, outcome ->
+      replay.recognize(next.pcm, next.local, hotwords = defaultSpeechHotwords()) { words, outcome ->
         if (systemSegments.firstOrNull() !== next) return@recognize
         recordedInputs.result(engine, outcome, nowUptime())
         logVoice("stt.native.recording", "system recognition of captured utterance", mapOf(
           "engine" to engine.name, "outcome" to outcome, "pcmBytes" to next.pcm.size, "localChars" to next.local.length,
-          "selectedChars" to words.length, "window" to evidence.windowId))
-        val useSystem = outcome == "android_pcm" && !evidence.isPlaybackEcho(words)
+          "selectedChars" to words.length, "cleanedMusic" to (next.music == MusicOverlap.SEPARATED), "window" to evidence.windowId))
+        val useSystem = outcome == "android_pcm" && !evidence.isPlaybackEcho(words) &&
+          (next.music != MusicOverlap.SEPARATED || !isLocalCommand(words))
         val localUsable = !next.weakLocal && VoiceAlarmSpeechPolicy.isUsableTranscript(next.local)
-        val tryOtherEngine = outcome in setOf("input_not_consumed", "error_11", "error_12", "error_13") ||
+        val tryOtherEngine = outcome in setOf("input_not_consumed", "error_7", "error_11", "error_12", "error_13") ||
           (!localUsable && outcome in setOf("no_words", "low_confidence", "unavailable", "start_failed"))
         if (!useSystem && tryOtherEngine && tryRecorded()) return@recognize
         systemSegments.removeFirst()
@@ -1873,7 +1894,7 @@ class VoiceAlarmActivity : Activity() {
           fun capture() = VoiceAlarmCapture(0L, false, windowId = captureWindowId, acceptedFramesOnly = true)
           var turn = capture()
           wakeCapture = turn
-          var audio = VoiceAlarmEndpointAudio(leadInBytes = 38400)
+          var audio = VoiceAlarmQuietAudio()
           var partialBytes = 0
           var previousDraft = ""
           var segment = 0L
@@ -1888,7 +1909,7 @@ class VoiceAlarmActivity : Activity() {
             if (count == VoiceAlarmPcmPump.NEXT_WINDOW || turn.windowId != captureWindowId) {
               offlineDraftWindow = null
               decoder.finalResult
-              turn = capture(); wakeCapture = turn; audio = VoiceAlarmEndpointAudio(leadInBytes = 38400); partialBytes = 0; previousDraft = ""; speechRecognized = false
+              turn = capture(); wakeCapture = turn; audio = VoiceAlarmQuietAudio(); partialBytes = 0; previousDraft = ""; speechRecognized = false
               samplesSinceChange = 0
               if (muting) { muting = false; cloudUserSpeaking(session, false) }
               continue
@@ -1923,7 +1944,7 @@ class VoiceAlarmActivity : Activity() {
               decoder.finalResult
               turn = clean
               wakeCapture = clean
-              audio = VoiceAlarmEndpointAudio(leadInBytes = 38400)
+              audio = VoiceAlarmQuietAudio()
               partialBytes = 0
               previousDraft = ""
               samplesSinceChange = 0L
@@ -1937,9 +1958,12 @@ class VoiceAlarmActivity : Activity() {
             turn.notePcmVoice(voiced, count, level.rms, level.peak)
             // Keep the current frame when the capture switches to a clean segment.
             turn.noteAcceptedFrame()
-            audio.append(buffer, count, voiced || previousDraft.isNotEmpty())
-            val shouldMute = mute.frame(nowUptime(), voiced && (turn.frameOutput == "quiet" || speechRecognized),
-              recognizedVoice = speechRecognized && turn.frameOutput == "quiet")
+            val quiet = turn.frameOutput == "quiet" && !turn.frameSpokenOutput
+            // A sustained nearby voice can duck instrumental music before ASR returns its first words.
+            val nearEndOverMusic = turn.frameOutput == "music" && turn.hasRecentNearEndSpeech()
+            audio.append(buffer, count, quiet, voiced, nearbyOverPlayback = nearEndOverMusic && voiced)
+            val shouldMute = mute.frame(nowUptime(), voiced && (quiet || speechRecognized || nearEndOverMusic),
+              recognizedVoice = speechRecognized && quiet)
             if (shouldMute != muting) { muting = shouldMute; cloudUserSpeaking(session, muting) }
 
             val endpoint = decoder.acceptWaveForm(buffer, count)
@@ -1958,30 +1982,47 @@ class VoiceAlarmActivity : Activity() {
             }
             val source = turn
             if (final) {
-              val weakLocal = VoiceAlarmOfflineSpeech.weakFinal(json)
-              if (!weakLocal && VoiceAlarmSpeechPolicy.isUsableTranscript(text) && turn.hasQuietSpeech())
-                rememberInput(inputRecovery.profile)
               val draft = previousDraft
               val id = segment++
               samplesSinceChange = 0
               val evidence = source.endpoint()
-              val pcm = if (evidence.quietSpeech && !evidence.spokenPlayback &&
-                  !evidence.isPlaybackEcho(text) && !isLocalCommand(text)) audio.finish() else ByteArray(0)
+              val musicOverlap = evidence.playbackOverlap == VoiceAlarmConversationGate.PlaybackOverlap.MUSIC
+              val clean = audio.finish()
+              audio = VoiceAlarmQuietAudio()
+              turn = capture(); wakeCapture = turn; previousDraft = ""; speechRecognized = false
+              val cleanMusicTurn = musicOverlap && clean.boundedByQuiet && clean.pcm.isNotEmpty()
+              val cleanEvidence = if (cleanMusicTurn) evidence.copy(mixed = false, mixCause = "clean_audio",
+                quietSpeech = true, nearEndSpeech = false, observedSilenceMs = clean.trailingMs, musicPlayback = false) else evidence
+              val cleanText = if (cleanMusicTurn)
+                VoiceAlarmOfflineSpeech.transcribe(applicationContext, clean.pcm, requireConfidentWords = true)
+                else text
+              val weakLocal = !cleanMusicTurn && VoiceAlarmOfflineSpeech.weakFinal(json)
+              val cleanCandidate = VoiceAlarmSpeechPolicy.isUsableTranscript(cleanText)
+              if (!weakLocal && cleanCandidate && cleanEvidence.quietSpeech && !cleanEvidence.spokenPlayback)
+                rememberInput(inputRecovery.profile)
+              val pcm = if (cleanEvidence.quietSpeech && !cleanEvidence.spokenPlayback &&
+                  (!musicOverlap || cleanMusicTurn) && !cleanEvidence.isPlaybackEcho(cleanText) && !isLocalCommand(cleanText)) clean.pcm
+                else ByteArray(0)
               val checkCommand = pcm.isNotEmpty() && !evidence.hasPlaybackOverlap && VoiceAlarmCommands.needsStopVerification(text)
               val verifiedStop = checkCommand && VoiceAlarmOfflineSpeech.confirmStop(applicationContext, pcm)
               if (checkCommand) logVoice("stt.command.replay", "checked ambiguous local command against captured audio",
                 mapOf("segment" to id, "verified" to verifiedStop, "pcmBytes" to pcm.size))
-              audio = VoiceAlarmEndpointAudio(leadInBytes = 38400)
-              turn = capture(); wakeCapture = turn; previousDraft = ""; speechRecognized = false
+              if (musicOverlap) logVoice("stt.offline.musicIsolation", "checked the quiet part of a mixed recording",
+                mapOf("segment" to id, "usableQuietSpan" to cleanMusicTurn, "quietBytes" to clean.pcm.size, "rawChars" to text.length,
+                  "localCleanChars" to (if (cleanMusicTurn) cleanText.length else 0)))
               runOnUiThread {
                 if (!current() || !evidence.belongsTo(captureWindowId)) return@runOnUiThread
                 if (offlineDraftWindow == evidence.windowId) offlineDraftWindow = null
-                if (evidence.hasPlaybackOverlap || evidence.quietSpeech || evidence.localWake) {
-                  val recording = if (Build.VERSION.SDK_INT >= 33 && systemSegments.size < 3) pcm else ByteArray(0)
-                  systemSegments.addLast(if (verifiedStop) SystemSegment(ByteArray(0), "关闭闹钟", evidence, "", id, false)
-                    else SystemSegment(recording, text, evidence, draft, id, weakLocal))
-                  deliverSystemSegments()
+                val recording = if (Build.VERSION.SDK_INT >= 33 && systemSegments.size < 3) pcm else ByteArray(0)
+                when {
+                  verifiedStop -> systemSegments.addLast(SystemSegment(ByteArray(0), "关闭闹钟", evidence, "", id, false))
+                  musicOverlap && (!cleanMusicTurn || isLocalCommand(cleanText)) ->
+                    systemSegments.addLast(SystemSegment(ByteArray(0), text, evidence, draft, id, weakLocal, MusicOverlap.UNRESOLVED))
+                  cleanMusicTurn -> systemSegments.addLast(SystemSegment(recording, cleanText, cleanEvidence, text, id, false, MusicOverlap.SEPARATED))
+                  evidence.hasPlaybackOverlap || evidence.quietSpeech || evidence.localWake ->
+                    systemSegments.addLast(SystemSegment(recording, text, evidence, draft, id, weakLocal))
                 }
+                deliverSystemSegments()
               }
             } else if (VoiceAlarmSpeechPolicy.isUsableTranscript(text)) {
               val playback = VoiceAlarmRingingService.playbackTextSnapshot()
@@ -1996,7 +2037,7 @@ class VoiceAlarmActivity : Activity() {
                 if (!current() || source.windowId != captureWindowId || waitingForQuiet) return@runOnUiThread
                 if (pauseOnStableCue(text, source, requireDistinct = true)) return@runOnUiThread
                 if (requestedTurn) listenWindow.activity(nowUptime())
-                if (source.hasQuietSpeech() && !source.containsSpokenFrames()) {
+                if (source.hasQuietSpeech() && !source.containsPlaybackFrames()) {
                   offlineDraftWindow = source.windowId
                   speechCommit.progress(nowUptime(), text)
                   showDictation(text)
@@ -3190,7 +3231,8 @@ class VoiceAlarmActivity : Activity() {
     "讯飞", "微信", "DeepSeek", "ChatGPT", "API", "Flutter", "源码", "编译", "报错",
     "闹钟助手", "暂停播报", "关闭背景音乐", "播放背景音乐", "关闭闹钟", "延迟五分钟", "AI Wakeup",
     "模型", "语音识别", "语音播报", "语音转文字", "转文字", "闹钟", "TTS", "AI",
-    "动态纠错", "自动提交", "热词", "上下文", "用户体验", "功能", "沟通", "表达"
+    "动态纠错", "自动提交", "热词", "上下文", "用户体验", "功能", "沟通", "表达",
+    "春节", "除夕", "元宵节", "农历", "公历", "节气", "日期", "时区", "倒计时"
   )
 
   private fun playbackNoiseFloor(output: String): Double = when (output) {

@@ -21,7 +21,8 @@ internal class VoiceAlarmSystemRecording(private val context: Context, private v
   private var cancelCurrent: (() -> Unit)? = null
   fun cancel() { cancelCurrent?.invoke() }
 
-  fun recognize(pcm: ByteArray, local: String, done: (String, String) -> Unit) {
+  fun recognize(pcm: ByteArray, local: String, hotwords: List<String> = emptyList(),
+                done: (String, String) -> Unit) {
     check(cancelCurrent == null)
     val reader: ParcelFileDescriptor
     val writer: ParcelFileDescriptor
@@ -78,6 +79,7 @@ internal class VoiceAlarmSystemRecording(private val context: Context, private v
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        if (hotwords.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hotwords))
         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, reader)
         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)

@@ -25,7 +25,7 @@ internal class VoiceAlarmRecordedInputs {
 
   fun result(engine: Engine, outcome: String, now: Long) {
     retryAt[engine] = when (outcome) {
-      "android_pcm", "no_words", "low_confidence" -> 0L
+      "android_pcm", "no_words", "low_confidence", "error_6", "error_7" -> 0L
       "input_not_consumed", "no_service", "error_12", "error_13" -> Long.MAX_VALUE
       else -> now + 30000L
     }
@@ -375,6 +375,7 @@ internal class VoiceAlarmEndpointAudio(private val leadInBytes: Int = 16000) {
   private var leadBytes = 0
   private var recording: java.io.ByteArrayOutputStream? = null
   private var tooLong = false
+  private var lastVoiceEnd = 0
 
   fun append(buffer: ByteArray, count: Int, speech: Boolean) {
     if (tooLong) return
@@ -389,11 +390,74 @@ internal class VoiceAlarmEndpointAudio(private val leadInBytes: Int = 16000) {
       while (leadBytes > leadInBytes) leadBytes -= lead.removeFirst().size
     } else if (out.size() + count <= 60 * 32000) {
       out.write(buffer, 0, count)
+      if (speech) lastVoiceEnd = out.size()
     } else {
       recording = null
       tooLong = true
     }
   }
 
-  fun finish() = recording?.toByteArray() ?: ByteArray(0)
+  fun finish(trimTrailingQuiet: Boolean = false): ByteArray {
+    val pcm = recording?.toByteArray() ?: return ByteArray(0)
+    if (!trimTrailingQuiet) return pcm
+    // Keep the last consonants and a short pause without forcing the service
+    // to ingest seconds of silence, or the audio from a resumed reminder.
+    val length = minOf(pcm.size, lastVoiceEnd + 480 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS)
+    return if (length == pcm.size) pcm else pcm.copyOf(length)
+  }
+}
+
+/** Keep a single quiet span of a decoder turn. Playback samples never reach Android. */
+internal class VoiceAlarmQuietAudio {
+  data class Recording(val pcm: ByteArray, val boundedByQuiet: Boolean, val trailingMs: Long)
+
+  private var span = VoiceAlarmEndpointAudio(leadInBytes = 16000)
+  private var leadingMs = 0L
+  private var trailingMs = 0L
+  private var voicedMs = 0L
+  private var finished: Recording? = null
+  private var multipleSpans = false
+  private var elapsedMs = 0L
+  private var lastNearbySpeechWithPlayback: Long? = null
+  private var speechMayStartInPlayback = false
+
+  fun append(buffer: ByteArray, bytes: Int, quiet: Boolean, voiced: Boolean, nearbyOverPlayback: Boolean = false) {
+    val duration = bytes.toLong() / VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
+    elapsedMs += duration
+    if (!quiet) {
+      if (nearbyOverPlayback) {
+        lastNearbySpeechWithPlayback = elapsedMs
+        if (finished != null || voicedMs >= 60L) multipleSpans = true
+      }
+      if (voicedMs >= 60L) finished = finished ?: current()
+      if (leadingMs != 0L || voicedMs != 0L) {
+        span = VoiceAlarmEndpointAudio(leadInBytes = 16000)
+        leadingMs = 0L
+        trailingMs = 0L
+        voicedMs = 0L
+        speechMayStartInPlayback = false
+      }
+      return
+    }
+    if (voiced) {
+      if (voicedMs == 0L) speechMayStartInPlayback =
+        lastNearbySpeechWithPlayback?.let { elapsedMs - it < 500L } == true
+      voicedMs += duration
+      trailingMs = 0L
+      if (finished != null && voicedMs >= 60L) multipleSpans = true
+    } else if (voicedMs == 0L) {
+      leadingMs += duration
+    } else {
+      trailingMs += duration
+    }
+    span.append(buffer, bytes, voiced)
+  }
+
+  private fun current() = Recording(span.finish(trimTrailingQuiet = true),
+    !speechMayStartInPlayback && leadingMs >= 180L && trailingMs >= 260L && voicedMs >= 160L, trailingMs)
+
+  fun finish(): Recording {
+    val recording = finished ?: current()
+    return if (multipleSpans) recording.copy(boundedByQuiet = false) else recording
+  }
 }

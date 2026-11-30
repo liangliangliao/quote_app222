@@ -343,7 +343,7 @@ object VoiceAlarmConversationGate {
   private val continuationEnd = Regex("(?:但是|还有|然后|因为|以及|或者|比如|帮我|我想|我想问|请问|能不能|也就是|关于)$")
   private val dependentStart = Regex("^(?:如果|虽然|因为|假如)")
   private val dependentResolution = Regex("所以|因此|那么|就|但")
-  private val clippedQuestion = Regex("(?:几点(?:钟|了)?|星期几|周几|几号|多少号|怎么办|怎么样)[啊呀呢]?$")
+  private val clippedQuestion = Regex("(?:几点(?:钟|了)?|星期几|周几|几号|多少号|多少(?:天|周|月|年|小时|分钟|秒)|好久|怎么办|怎么样)[啊呀呢]?$")
   private val acknowledgements = setOf("好的", "好", "谢谢", "明白了", "知道了", "可以", "不用了")
 
   fun ending(text: String): Ending {
@@ -557,6 +557,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   private var mixed = initiallyMixed
   private var cause = if (initiallyMixed) "start_" + initialOutput else "none"
   private var spokenPlayback = startedDuringSpokenOutput
+  private var musicPlayback = initialOutput == "music"
   var frameSpokenOutput = false
     private set
   private var sealed = false
@@ -572,11 +573,12 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     val recentPlayback: List<String> = emptyList(),
     val localWake: Boolean = false,
     val observedSilenceMs: Long = 0L,
+    val musicPlayback: Boolean = false,
   ) {
     val hasPlaybackOverlap get() = spokenPlayback || mixed || sources.isNotEmpty()
     val playbackOverlap get() = when {
       spokenPlayback -> VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN
-      sources.isEmpty() && mixCause in setOf("start_music", "frame_music", "end_music") ->
+      sources.isEmpty() && (musicPlayback || mixCause in setOf("start_music", "frame_music", "end_music")) ->
         VoiceAlarmConversationGate.PlaybackOverlap.MUSIC
       else -> null
     }
@@ -669,6 +671,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       changed -> "tail"
       else -> after.output
     }
+    if (!acceptedFramesOnly && frameOutput == "music") musicPlayback = true
     if (!acceptedFramesOnly && !mixed && frameOutput != "quiet") {
       mixed = true
       cause = if (changed && before.output == "quiet" && after.output == "quiet") "frame_output_changed" else "frame_" + frameOutput
@@ -690,6 +693,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   @Synchronized fun noteAcceptedFrame(texts: List<String> = emptyList()) {
     if (sealed) return
     retainFramePlayback()
+    if (frameOutput == "music") musicPlayback = true
     if (!mixed && frameOutput != "quiet") {
       mixed = true
       cause = "frame_" + frameOutput
@@ -766,6 +770,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     return VoiceAlarmSpeechPolicy.isEcho(text, references, references.isNotEmpty(), partial = true)
   }
   @Synchronized fun containsSpokenFrames() = spokenPlayback
+  @Synchronized fun containsPlaybackFrames() = mixed
   @Synchronized fun hasQuietSpeech() = quietSpeech
   @Synchronized fun hasRecentQuietSpeech() = !sealed && frameOutput == "quiet" &&
     !frameSpokenOutput && (if (quietSpeech) trailingQuietMs < 220L else quietVoiceMs >= 40L && quietGapMs < 60L)
@@ -782,7 +787,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       sealed = true
     }
     return Evidence(sources.toList(), mixed, cause, windowId, quietSpeech, confirmedCue, nearEndSpeech, spokenPlayback,
-      recentSources.toList(), localWake, trailingQuietMs)
+      recentSources.toList(), localWake, trailingQuietMs, musicPlayback)
   }
 }
 

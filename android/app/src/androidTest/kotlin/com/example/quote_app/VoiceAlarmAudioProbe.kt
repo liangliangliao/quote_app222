@@ -170,6 +170,32 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     check(words == "请问现在几点了") { "first question after playback was lost or mixed with narration: $words" }
     check(!clean.finish(2, false).spokenPlayback)
   }
+  for ((fixture, expected) in listOf(
+      "spring" to "现在离春节还有多少天",
+      "compound" to "从现在开始计算距离上一届冬奥会开幕已经过去了多少天")) {
+    val question = audio(fixture)
+    val withPlayback = audio("music_lead") + question + audio("music_tail")
+    val raw = VoiceAlarmOfflineSpeech.transcribe(app, withPlayback)
+    check(raw != expected) { "fixture did not produce a contaminated transcript: $raw" }
+
+    val capture = VoiceAlarmQuietAudio()
+    val source = audio("music_lead")
+    capture.append(source, source.size, quiet = false, voiced = true)
+    repeat(10) { capture.append(ByteArray(640), 640, quiet = true, voiced = false) }
+    for (start in question.indices step 640) {
+      val frame = question.copyOfRange(start, minOf(start + 640, question.size))
+      val samples = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
+      var peak = 0
+      while (samples.remaining() >= 2) peak = maxOf(peak, kotlin.math.abs(samples.short.toInt()))
+      capture.append(frame, frame.size, quiet = true, voiced = peak >= 300)
+    }
+    repeat(35) { capture.append(ByteArray(640), 640, quiet = true, voiced = false) }
+    val tail = audio("music_tail")
+    capture.append(tail, tail.size, quiet = false, voiced = true)
+    val isolated = capture.finish()
+    val decoded = VoiceAlarmOfflineSpeech.transcribe(app, isolated.pcm, requireConfidentWords = true)
+    check(isolated.boundedByQuiet && decoded == expected) { "quiet replay lost words in $fixture: $decoded" }
+  }
   val pausedSpeech = audio("direct") + ByteArray(7 * 32000) + audio("weather")
   val recovered = VoiceAlarmOfflineSpeech.transcribe(app, pausedSpeech)
   check(recovered == "请问现在几点了明天会下雨吗") { "retained PCM lost part of the user turn: $recovered" }
