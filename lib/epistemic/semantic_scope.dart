@@ -853,8 +853,18 @@ class SemanticScope {
           }
           if (declaredIds.length == 2 && declaredIds.every(nodes.containsKey)) {
             final shared = {for (final id in declaredIds) nodes[id]!.universe};
-            if (shared.length == 1 && shared.single.isNotEmpty && (inputVersion >= 6 || insightText(scopeMap, 'universe').isEmpty)) {
-              scopeMap['universe'] = shared.single;
+            if (shared.length == 1 && shared.single.isNotEmpty) {
+              final canonical = shared.single;
+              final written = insightText(scopeMap, 'universe');
+              // Allow an expanded label only when it retains the entire canonical
+              // wording in order. Leave other domains for the consistency check.
+              var offset = 0;
+              for (final unit in written.codeUnits) {
+                if (offset < canonical.length && unit == canonical.codeUnitAt(offset)) offset++;
+              }
+              if (written.isEmpty || (inputVersion >= 6 && offset == canonical.length)) {
+                scopeMap['universe'] = canonical;
+              }
             }
           }
           if (insightText(scopeMap, 'justification').isEmpty) {
