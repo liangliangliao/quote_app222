@@ -131,6 +131,28 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
   check(VoiceAlarmOfflineSpeech.confirmStop(app, audio("stop") + silence))
   check(!VoiceAlarmOfflineSpeech.confirmStop(app, audio("negated_stop") + silence))
   check(!VoiceAlarmOfflineSpeech.confirmStop(app, audio("quote_stop") + silence))
+  VoiceAlarmOfflineSpeech.decode(app) { decoder ->
+    val capture = VoiceAlarmCapture(1, false)
+    val input = audio("weekday") + silence
+    var credited = false
+    for (offset in input.indices step 640) {
+      val frame = input.copyOfRange(offset, minOf(offset + 640, input.size))
+      val pcm = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
+      var peak = 0
+      while (pcm.remaining() >= 2) peak = maxOf(peak, kotlin.math.abs(pcm.short.toInt()))
+      capture.notePcmVoice(peak >= 300, frame.size)
+      if (!decoder.acceptWaveForm(frame, frame.size)) continue
+      val words = VoiceAlarmOfflineSpeech.text(decoder.result, true)
+      if (words.isBlank()) continue
+      check(VoiceAlarmConversationGate.ending(words) == VoiceAlarmConversationGate.Ending.COMPLETE)
+      val observed = capture.finish(1, false).observedSilenceMs
+      val remaining = VoiceAlarmSpeechPolicy.TranscriptCommit().accept(10000, 2000, false, 1000, observed)
+      check(observed >= 500 && remaining < 1000) { "Recorded pause was ignored: $observed / $remaining" }
+      credited = true
+      break
+    }
+    check(credited) { "No natural endpoint to test for the weekday question" }
+  }
   val pausedSpeech = audio("direct") + ByteArray(7 * 32000) + audio("weather")
   val recovered = VoiceAlarmOfflineSpeech.transcribe(app, pausedSpeech)
   check(recovered == "请问现在几点了明天会下雨吗") { "retained PCM lost part of the user turn: $recovered" }

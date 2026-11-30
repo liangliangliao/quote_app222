@@ -72,5 +72,11 @@ class VoiceAlarmPcmPump(
     return frame.pcm.size
   }
 
+  fun hasQueuedQuietInput(windowId: Long): Boolean {
+    if (frames.size < 6) return false
+    val first = frames.peek()?.after ?: return false
+    return first.windowId == windowId && first.output == "quiet" && !first.spokenOutput
+  }
+
   fun close() { active = false; frames.clear(); worker.interrupt() }
 }

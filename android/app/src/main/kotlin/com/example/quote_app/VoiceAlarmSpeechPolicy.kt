@@ -14,6 +14,7 @@ object VoiceAlarmSpeechPolicy {
   class TranscriptCommit {
     private var deadline = 0L
     private var silenceMs = 0L
+    private var waitLimit = 0L
     private var lastProgressText = ""
     private var lastOpaqueTurn: Long? = null
     private var onsetUntil: Long? = null
@@ -37,7 +38,8 @@ object VoiceAlarmSpeechPolicy {
       return appendSegment(previous, next)
     }
 
-    fun accept(configuredMs: Long, now: Long, manual: Boolean, completeQuestion: Boolean = false): Long {
+    fun accept(configuredMs: Long, now: Long, manual: Boolean, targetSilenceMs: Long = configuredMs,
+               observedSilenceMs: Long = 0L): Long {
       lastProgressText = ""
       manuallySubmitted = manual
       needsReview = false
@@ -45,13 +47,11 @@ object VoiceAlarmSpeechPolicy {
       lastOpaqueTurn = null
       onsetUntil = null
       silenceMs = configuredMs.coerceIn(3000L, 30000L)
-      val initialDelay = when {
-        manual -> 250L
-        completeQuestion -> 1300L
-        else -> silenceMs
-      }
-      deadline = now + initialDelay
-      return initialDelay
+      val remainingSilence = if (manual) 0L
+        else (targetSilenceMs.coerceIn(0L, silenceMs) - observedSilenceMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+      deadline = now + remainingSilence
+      waitLimit = now + maxOf(remainingSilence, silenceMs) + 20000L
+      return remainingSilence
     }
 
     fun progress(now: Long, text: String? = null) {
@@ -60,11 +60,11 @@ object VoiceAlarmSpeechPolicy {
         if (words.isEmpty() || words == lastProgressText) return
         lastProgressText = words
       }
-      if (deadline != 0L && !manuallySubmitted) deadline = maxOf(deadline, now + silenceMs)
+      if (waitLimit != 0L && !manuallySubmitted) deadline = minOf(waitLimit, maxOf(deadline, now + silenceMs))
     }
 
     fun incomplete(acceptedDraft: String = "", unresolved: Boolean): Boolean {
-      if (!unresolved || deadline == 0L || manuallySubmitted) return false
+      if (!unresolved || waitLimit == 0L || manuallySubmitted) return false
       needsReview = true
       if (acceptedDraft.isNotBlank()) unfinishedSegment = acceptedDraft
       return true
@@ -78,7 +78,7 @@ object VoiceAlarmSpeechPolicy {
                        acousticOnset: Boolean = false): Long {
       if (needsReview) return -1L
       if (now < deadline) return deadline - now
-      if (manuallySubmitted) return 0L
+      if (manuallySubmitted || now >= waitLimit) return 0L
       if (stillTranscribing && now - deadline < 20000L) return 300L
       // Give a newly started word time to produce its first hypothesis. Continuous
       // energy or repeated empty endpoints cannot renew this grace period.
@@ -93,12 +93,9 @@ object VoiceAlarmSpeechPolicy {
       return 0L
     }
 
-    fun waitThrough(at: Long) {
-      if (deadline != 0L && !manuallySubmitted) deadline = maxOf(deadline, at)
-    }
-
     fun reset() {
       deadline = 0L
+      waitLimit = 0L
       lastOpaqueTurn = null
       onsetUntil = null
       needsReview = false
@@ -165,6 +162,11 @@ object VoiceAlarmSpeechPolicy {
     }
     fun reset() = frames.clear()
   }
+
+  private val unknownWord = Regex("""(?i)\[\s*unk\s*\]|<\s*unk\s*>|�""")
+
+  fun hasUnknownWord(text: String): Boolean = unknownWord.containsMatchIn(text)
+  fun isUsableTranscript(text: String): Boolean = !hasUnknownWord(text) && text.any { it.isLetterOrDigit() }
 
   fun normalized(text: String): String = text.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 
@@ -331,18 +333,28 @@ object VoiceAlarmConversationGate {
   private val shortQuestion = Regex("^(?:(?:现在)?几点(?:钟|了)?|(?:今天|明天|昨天)?(?:是)?(?:星期几|周几|几号|多少号|下雨吗)|今天天气)[啊呀呢]?$")
   fun isCompleteShortQuestion(text: String) = shortQuestion.matches(VoiceAlarmSpeechPolicy.normalized(text))
 
-  // Only choose a shorter silence deadline after routing has accepted a reliable final.
-  // The last clause may be a complete follow-up to an earlier sentence.
-  fun readyAfterShortPause(finalText: String): Boolean {
-    val text = finalText.trim().trimEnd('。', '.', '！', '!', '？', '?')
-    val clause = text.split('。', '.', '！', '!', '？', '?').last().trim()
-    val words = VoiceAlarmSpeechPolicy.normalized(clause)
-    if (words.isEmpty() || listOf("如果", "虽然", "因为", "假如").any { words.startsWith(it) } ||
-        listOf("但是", "还有", "然后", "因为", "以及", "或者", "比如", "帮我", "我想").any { words.endsWith(it) }) return false
-    return isCompleteShortQuestion(clause) || words.endsWith("呢") || words.endsWith("吗") ||
-      finalText.trimEnd().lastOrNull() in listOf('？', '?') || directRequest.matches(words) ||
-      (words.length in 2..12 && words.endsWith("了")) ||
-      words in setOf("好的", "好", "谢谢", "明白了", "知道了", "可以", "不用了")
+  enum class Ending { COMPLETE, UNCERTAIN, CONTINUATION }
+
+  private val clauseBoundary = Regex("[。，！？、；,.!?;]+")
+  private val continuationEnd = Regex("(?:但是|还有|然后|因为|以及|或者|比如|帮我|我想|我想问|请问|能不能|也就是|关于)$")
+  private val dependentStart = Regex("^(?:如果|虽然|因为|假如)")
+  private val dependentResolution = Regex("所以|因此|那么|就|但")
+  private val clippedQuestion = Regex("(?:几点(?:钟|了)?|星期几|周几|几号|多少号|怎么办|怎么样)[啊呀呢]?$")
+  private val acknowledgements = setOf("好的", "好", "谢谢", "明白了", "知道了", "可以", "不用了")
+
+  fun ending(text: String): Ending {
+    if (!VoiceAlarmSpeechPolicy.isUsableTranscript(text)) return Ending.UNCERTAIN
+    val trimmed = text.trimEnd()
+    val words = VoiceAlarmSpeechPolicy.normalized(trimmed)
+    val clause = trimmed.trimEnd { it in "。，！？、；,.!?;" }.split(clauseBoundary).last().trim()
+    val last = VoiceAlarmSpeechPolicy.normalized(clause)
+    if (continuationEnd.containsMatchIn(last) ||
+        (dependentStart.containsMatchIn(words) && !dependentResolution.containsMatchIn(words))) return Ending.CONTINUATION
+    return if (trimmed.last() in "。！？.!?" ||
+        last.endsWith('呢') || last.endsWith('吗') || clippedQuestion.containsMatchIn(last) ||
+        shortQuestion.matches(last) || directRequest.matches(last) ||
+        (last.length in 2..12 && last.endsWith('了')) || last in acknowledgements) Ending.COMPLETE
+    else Ending.UNCERTAIN
   }
 
   private val wakeWords = listOf("闹钟助手", "小名小名", "你好ai", "ai助手")
@@ -494,6 +506,7 @@ object VoiceAlarmConversationGate {
     }
     val route = when {
       text.isEmpty() -> Route.DRAFT
+      !VoiceAlarmSpeechPolicy.isUsableTranscript(text) -> Route.IGNORE
       VoiceAlarmSpeechPolicy.isEcho(text, echoSources, echoSources.isNotEmpty(), partial = !final) -> Route.ECHO
       !final -> Route.DRAFT
       explicitAlarmStop -> Route.LOCAL
@@ -554,6 +567,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     val spokenPlayback: Boolean = false,
     val recentPlayback: List<String> = emptyList(),
     val localWake: Boolean = false,
+    val observedSilenceMs: Long = 0L,
   ) {
     val hasPlaybackOverlap get() = spokenPlayback || mixed || sources.isNotEmpty()
     val playbackOverlap get() = when {
@@ -584,6 +598,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   private var quietVoiceMs = 0L
   private var quietGapMs = 0L
   private var quietSpeech = false
+  private var trailingQuietMs = 0L
   private var lastQuietLevelAt: Long? = null
   private val nearEndWindow = VoiceAlarmSpeechPolicy.StartWindow()
   private var playbackFloor = 160.0
@@ -682,7 +697,9 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     if (sealed) return
     if (!acceptedFramesOnly && voice && frameSpokenOutput) spokenPlayback = true
     val quiet = frameOutput == "quiet" && !frameSpokenOutput
-    recordQuietVoice(quiet && voice, if (quiet) bytes.toLong() / VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS else 0L)
+    val frameMs = bytes.toLong() / VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
+    recordQuietVoice(quiet && voice, if (quiet) frameMs else 0L)
+    trailingQuietMs = if (quietSpeech && quiet && !voice) trailingQuietMs + frameMs else 0L
     if (frameOutput != lastPlaybackKind) {
       playbackFrames = 0
       playbackFloor = 160.0
@@ -735,6 +752,8 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   }
   @Synchronized fun containsSpokenFrames() = spokenPlayback
   @Synchronized fun hasQuietSpeech() = quietSpeech
+  @Synchronized fun hasRecentQuietSpeech() = !sealed && frameOutput == "quiet" &&
+    !frameSpokenOutput && (if (quietSpeech) trailingQuietMs < 220L else quietVoiceMs >= 40L && quietGapMs < 60L)
   @Synchronized fun hasNearEndSpeech() = nearEndSpeech
   @Synchronized fun hasRecentNearEndSpeech() = nearEndHangoverMs > 0L
   @Synchronized fun finish(epoch: Long, audible: Boolean, output: String = if (audible) "active" else "quiet",
@@ -748,7 +767,7 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       sealed = true
     }
     return Evidence(sources.toList(), mixed, cause, windowId, quietSpeech, confirmedCue, nearEndSpeech, spokenPlayback,
-      recentSources.toList(), localWake)
+      recentSources.toList(), localWake, trailingQuietMs)
   }
 }
 

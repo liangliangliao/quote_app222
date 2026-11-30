@@ -17,17 +17,17 @@ fun main() {
     check(VoiceAlarmConversationGate.isCompleteShortQuestion("今天是多少号？"))
     check(!VoiceAlarmConversationGate.isCompleteShortQuestion("今天星期几，还有"))
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
-    check(commit.accept(10000, 100, false, completeQuestion = true) == 1300L)
-    check(commit.nextCheckDelay(1400, false) == 0L)
+    check(commit.accept(10000, 100, false, targetSilenceMs = 1000, observedSilenceMs = 1080) == 0L)
+    check(commit.nextCheckDelay(100, false) == 0L)
     commit.progress(900)
     check(commit.remaining(900) == 10000L)
   }
   scenario("final follow-ups, stalled callbacks and misheard stop commands") {
     for (question in listOf("美国时间呢？", "美国。美国今天是星期几？", "谢谢", "推荐一部电影给我"))
-      check(VoiceAlarmConversationGate.readyAfterShortPause(question))
-    check(!VoiceAlarmConversationGate.readyAfterShortPause("我想"))
+      check(VoiceAlarmConversationGate.ending(question) == VoiceAlarmConversationGate.Ending.COMPLETE)
+    check(VoiceAlarmConversationGate.ending("我想") == VoiceAlarmConversationGate.Ending.CONTINUATION)
     val pending = VoiceAlarmSpeechPolicy.TranscriptCommit()
-    pending.accept(10000, 0, false, true)
+    pending.accept(10000, 0, false, targetSilenceMs = 1300)
     pending.progress(600, "那明天")
     pending.progress(9000, "那明天")
     check(pending.remaining(10600) == 0L)
@@ -40,6 +40,28 @@ fun main() {
     val source = listOf("美国时间今天的几条新闻")
     check(!capture.confirmedPause("整个地区收到提醒？", 100, source, requireDistinctSpeech = true))
     check(!capture.confirmedPause("整个地区收到提醒？", 500, source, requireDistinctSpeech = true))
+  }
+  scenario("a recorded pause is counted once and noise tokens cannot enter a conversation") {
+    val ending = VoiceAlarmConversationGate::ending
+    check(ending("美国时间目前是几点钟，然后星期几") == VoiceAlarmConversationGate.Ending.COMPLETE)
+    check(ending("美国时间目前是几点钟，然后") == VoiceAlarmConversationGate.Ending.CONTINUATION)
+    check(ending("如果明天有时间。") == VoiceAlarmConversationGate.Ending.CONTINUATION)
+    check(ending("如果明天有时间，就帮我查天气。") == VoiceAlarmConversationGate.Ending.COMPLETE)
+    val capture = VoiceAlarmCapture(1, false, windowId = 2)
+    repeat(5) { capture.notePcmVoice(true, 640) }
+    repeat(47) { capture.notePcmVoice(false, 640) }
+    val evidence = capture.finish(1, false)
+    check(evidence.observedSilenceMs == 940L)
+    val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
+    check(commit.accept(10000, 1000, false, 1000, evidence.observedSilenceMs) == 60L)
+    check(commit.nextCheckDelay(1060, false) == 0L)
+    check(commit.nextCheckDelay(1060, false, acousticOnset = true) > 0L)
+    for (noise in listOf("是 [unk]你 [unk]求成 [unk]", "<UNK> 关闭闹钟", "�")) {
+      check(!VoiceAlarmSpeechPolicy.isUsableTranscript(noise))
+      check(VoiceAlarmConversationGate.decide(noise, emptyList(), false, true, true, true,
+        localCommand = true, passive = false).route == VoiceAlarmConversationGate.Route.IGNORE)
+    }
+    check(VoiceAlarmSpeechPolicy.isUsableTranscript("什么是 UNK？"))
   }
   scenario("only an independently verified stop can close an alarm during narration") {
     val ref = VoiceAlarmPlaybackReference.Snapshot(listOf("早上好，新的一天开始了"))
@@ -55,10 +77,10 @@ fun main() {
     check(commit.nextCheckDelay(8500L, false) > 0L)
     commit.progress(9000L)
     check(commit.nextCheckDelay(18000L, false) > 0L)
-    check(commit.nextCheckDelay(34000L, true) > 0L)
-    commit.accept(10000L, 35000L, false)
-    check(commit.nextCheckDelay(44999L, false) == 1L)
-    check(commit.nextCheckDelay(45000L, false) == 0L)
+    check(commit.nextCheckDelay(30000L, true) > 0L)
+    commit.accept(10000L, 30500L, false)
+    check(commit.nextCheckDelay(40499L, false) == 1L)
+    check(commit.nextCheckDelay(40500L, false) == 0L)
   }
   scenario("two empty endpoints after a finished movie request leave its original deadline intact") {
     val commit = VoiceAlarmSpeechPolicy.TranscriptCommit()
@@ -91,7 +113,6 @@ fun main() {
     commit.accept(10000L, 91000L, false)
     check(commit.nextCheckDelay(101000L, false) == 0L)
     commit.accept(10000L, 110000L, true)
-    commit.waitThrough(150000L)
     check(commit.manuallySubmitted && commit.nextCheckDelay(110250L, true) == 0L)
     commit.reset()
     check(!commit.needsReview && !commit.manuallySubmitted)

@@ -1439,7 +1439,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
                         ],
                         onChanged: (value) => _applySpeechPreset(value ?? 'balanced'),
                       ),
-                      const Text('实时模式的自动提交不再依赖“语义完整度猜测”；系统只看听写文本是否停止变化、麦克风是否进入稳定静音。', style: TextStyle(color: Colors.black54)),
+                      const Text('实时模式会结合最后一句和已检测到的静音判断是否发送。自然和极速预设下，清楚的句尾会更早发送；句子还没说完时会留出续说时间。', style: TextStyle(color: Colors.black54)),
                       const SizedBox(height: 8),
                       Text('识别器分段静音 ${(_speechCompleteSilenceMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _speechCompleteSilenceMs, min: 700, max: 6000, divisions: 53, onChanged: (value) => setState(() {
@@ -1450,7 +1450,7 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
                       })),
                       Text('候选静音阈值 ${(_speechPossiblyCompleteSilenceMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _speechPossiblyCompleteSilenceMs.clamp(500, (_speechCompleteSilenceMs - 100).clamp(500, 5000)).toDouble(), min: 500, max: (_speechCompleteSilenceMs - 100).clamp(500, 5000).toDouble(), divisions: 45, onChanged: (value) => setState(() => _speechPossiblyCompleteSilenceMs = value)),
-                      Text('停顿多久后发送给 AI：${(_continuationSilenceMs / 1000).toStringAsFixed(1)} 秒'),
+                      Text('续说等待时间：${(_continuationSilenceMs / 1000).toStringAsFixed(1)} 秒'),
                       Slider(value: _continuationSilenceMs, min: 3000, max: 30000, divisions: 54,
                         onChanged: (value) => setState(() => _continuationSilenceMs = value)),
                       Text('文本稳定等待 ${(_speechStableTextMs / 1000).toStringAsFixed(1)} 秒'),

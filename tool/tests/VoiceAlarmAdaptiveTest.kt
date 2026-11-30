@@ -19,6 +19,12 @@ fun main() {
     check(recovery.failed(error, false)?.replaceEngine == true)
     check(recovery.fallbackFor(error, false, false, false) == VoiceAlarmNativeRecovery.LocalReason.SERVICE_UNAVAILABLE)
   }
+  scenario("an empty provider final calls for local verification instead of a network retry") {
+    check(VoiceAlarmIflytekRecovery.verifyLocallyFirst(true, ""))
+    check(VoiceAlarmIflytekRecovery.verifyLocallyFirst(true, "是 [unk]你"))
+    check(!VoiceAlarmIflytekRecovery.verifyLocallyFirst(true, "美国时间呢？"))
+    check(!VoiceAlarmIflytekRecovery.verifyLocallyFirst(false, ""))
+  }
   scenario("iFlytek recovery keeps the finalized prefix and resumes even if a retry also ends early") {
     val pcm = ByteArray(705280) { ((it / 320) % 127).toByte() }
     var requests = 0

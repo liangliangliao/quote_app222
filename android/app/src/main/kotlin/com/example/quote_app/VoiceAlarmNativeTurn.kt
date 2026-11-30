@@ -21,6 +21,7 @@ class VoiceAlarmNativeTurn {
   var ready = false; private set
   var hasSpeech = false; private set
   var awaitingFinal = false; private set
+  private var speechEndedAt: Long? = null
   private var draft = ""
   private var corroborated = ""
   private var draftSince = 0L
@@ -72,11 +73,19 @@ class VoiceAlarmNativeTurn {
     if (active) return false
     overlappingSources.clear()
     active = true; ready = false; hasSpeech = false; awaitingFinal = false
+    speechEndedAt = null
     draft = ""; corroborated = ""; draftSince = 0L; draftStable = false
     return true
   }
   fun ready() { if (active) ready = true }
-  fun endSpeech() { if (active) awaitingFinal = true }
+  fun endSpeech(now: Long? = null) {
+    if (active && !awaitingFinal) {
+      speechEndedAt = now
+      awaitingFinal = true
+    }
+  }
+
+  fun observedSilence(now: Long): Long = speechEndedAt?.let { (now - it).coerceAtLeast(0L) } ?: 0L
   fun speechStarted() { if (active) hasSpeech = true }
   fun partial(text: String, now: Long = 0L) {
     if (!active || text.isBlank()) return

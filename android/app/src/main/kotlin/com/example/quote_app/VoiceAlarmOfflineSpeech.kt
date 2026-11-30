@@ -36,16 +36,21 @@ internal object VoiceAlarmOfflineSpeech {
   }
 
   /** Decode every retained sample, including all endpoints and the final unfinished segment. */
-  fun transcribe(context: Context, pcm: ByteArray): String = decodeRecording(context, pcm, false)
+  fun transcribe(context: Context, pcm: ByteArray, requireConfidentWords: Boolean = false): String {
+    val result = decodeRecording(context, pcm, commandGrammar = false, requireConfidentWords = requireConfidentWords)
+    return result.takeIf(VoiceAlarmSpeechPolicy::isUsableTranscript).orEmpty()
+  }
 
   fun confirmStop(context: Context, pcm: ByteArray): Boolean =
     Regex("(?:关闭闹钟){1,3}").matches(decodeRecording(context, pcm, true))
 
-  private fun decodeRecording(context: Context, pcm: ByteArray, commandGrammar: Boolean): String {
+  private fun decodeRecording(context: Context, pcm: ByteArray, commandGrammar: Boolean,
+                              requireConfidentWords: Boolean = false): String {
     var transcript = ""
     decode(context, wakeOnly = commandGrammar) { recognizer ->
       fun words(json: String): String {
         val heard = text(json, true)
+        if (requireConfidentWords && heard.isNotEmpty() && weakFinal(json)) return "[unk]"
         if (commandGrammar && heard.isNotEmpty()) {
           val scores = JSONObject(json).optJSONArray("result") ?: return "[unk]"
           if (scores.length() == 0 || (0 until scores.length()).any {

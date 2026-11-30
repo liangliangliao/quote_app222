@@ -104,6 +104,10 @@ internal class VoiceAlarmIflytekAudio : ByteArrayOutputStream() {
 /** An early server final covers a prefix. Open a new stream for the unsent audio. */
 internal object VoiceAlarmIflytekRecovery {
   data class Result(val text: String, val sentBytes: Int)
+  class UntranscribedAudio(message: String) : IOException(message)
+
+  fun verifyLocallyFirst(providerFinal: Boolean, draft: String): Boolean =
+    providerFinal && !VoiceAlarmSpeechPolicy.isUsableTranscript(draft)
 
   private const val CHUNK_BYTES = 12 * 1000 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
   private const val OVERLAP_BYTES = 400 * VoiceAlarmSpeechPolicy.PCM_BYTES_PER_MS
@@ -114,7 +118,7 @@ internal object VoiceAlarmIflytekRecovery {
   fun checkEmptyTail(pcm: ByteArray, voiced: Boolean, localDecode: (ByteArray) -> String): String {
     if (!voiced) return ""
     val words = localDecode(pcm)
-    if (words.isBlank() && pcm.size > 32000) throw IOException("unresolved speech after provider final")
+    if (words.isBlank() && pcm.size > 32000) throw UntranscribedAudio("unresolved speech after provider final")
     return words
   }
 
@@ -130,7 +134,7 @@ internal object VoiceAlarmIflytekRecovery {
       val result = transcribe(pcm.copyOfRange(start, end))
       val sentThrough = start + result.sentBytes.coerceIn(0, end - start)
       if (sentThrough < pcm.size && sentThrough - covered < MIN_PROGRESS_BYTES) {
-        throw IOException("iFlytek ended before making progress on the unsent recording")
+        throw UntranscribedAudio("iFlytek ended before making progress on the unsent recording")
       }
       // Bytes accepted by the server are not proof that words in the new
       // interval were transcribed. Check only the unseen PCM, excluding overlap.
@@ -140,7 +144,7 @@ internal object VoiceAlarmIflytekRecovery {
       } else merged
       covered = sentThrough
     }
-    if (covered < pcm.size) throw IOException("iFlytek retry did not cover all recorded speech")
+    if (covered < pcm.size) throw UntranscribedAudio("iFlytek retry did not cover all recorded speech")
     return text
   }
 }
