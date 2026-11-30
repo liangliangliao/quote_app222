@@ -36,6 +36,8 @@ class ReminderProbe : Instrumentation() {
                 check(answer == (digest to "android_pcm")) { "System did not consume the recorded PCM: $answer" }
                 val ignored = recognize(ByteArray(64000) { 0x7d })
                 check(ignored == ("local fallback" to "input_not_consumed")) { "Accepted words without audio: $ignored" }
+                val weak = recognize(ByteArray(64000) { 0x7c })
+                check(weak == ("local fallback" to "low_confidence")) { "Accepted a low-confidence transcript: $weak" }
                 result.putString("stream", "Verified every byte through Android RecognitionService\nREMINDER_PROBE_READY:$phase\n")
                 finish(-1, result)
                 return

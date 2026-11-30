@@ -25,6 +25,24 @@ fun main() {
     check(!VoiceAlarmIflytekRecovery.verifyLocallyFirst(true, "美国时间呢？"))
     check(!VoiceAlarmIflytekRecovery.verifyLocallyFirst(false, ""))
   }
+  scenario("a default Android engine that ignores recorded PCM does not block the on-device engine or live input") {
+    val inputs = VoiceAlarmRecordedInputs()
+    val defaultEngine = VoiceAlarmRecordedInputs.Engine.DEFAULT
+    val onDevice = VoiceAlarmRecordedInputs.Engine.ON_DEVICE
+    check(inputs.next(0) { true } == defaultEngine)
+    inputs.result(defaultEngine, "input_not_consumed", 1000)
+    check(inputs.next(1100) { true } == onDevice)
+    inputs.result(onDevice, "low_confidence", 1100)
+    check(inputs.next(1200) { true } == onDevice)
+    inputs.result(onDevice, "error_13", 1200)
+    check(inputs.next(1201) { true } == null)
+    val live = VoiceAlarmNativeRecovery()
+    check(live.useBundled(VoiceAlarmNativeRecovery.LocalReason.STANDBY))
+    live.retryLiveFromButton()
+    check(live.localReason == null)
+    check(VoiceAlarmNativeTurn.lowConfidence("试试", listOf("试试"), floatArrayOf(0.2f)))
+    check(!VoiceAlarmNativeTurn.lowConfidence("试试", listOf("试试"), floatArrayOf(-1f)))
+  }
   scenario("iFlytek recovery keeps the finalized prefix and resumes even if a retry also ends early") {
     val pcm = ByteArray(705280) { ((it / 320) % 127).toByte() }
     var requests = 0

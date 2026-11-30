@@ -15,6 +15,23 @@ internal class VoiceAlarmCloudRecovery {
   fun success() { failures = 0 }
 }
 
+/** Which Android engine can consume recorded PCM during this alarm. */
+internal class VoiceAlarmRecordedInputs {
+  enum class Engine { DEFAULT, ON_DEVICE }
+  private val retryAt = mutableMapOf<Engine, Long>()
+
+  fun next(now: Long, available: (Engine) -> Boolean): Engine? =
+    Engine.entries.firstOrNull { now >= (retryAt[it] ?: 0L) && available(it) }
+
+  fun result(engine: Engine, outcome: String, now: Long) {
+    retryAt[engine] = when (outcome) {
+      "android_pcm", "no_words", "low_confidence" -> 0L
+      "input_not_consumed", "no_service", "error_12", "error_13" -> Long.MAX_VALUE
+      else -> now + 30000L
+    }
+  }
+}
+
 /** A system recognizer owns its microphone until a terminal result/error, not onEndOfSpeech. */
 class VoiceAlarmNativeTurn {
   var active = false; private set
@@ -46,6 +63,12 @@ class VoiceAlarmNativeTurn {
   }
 
   companion object {
+    fun lowConfidence(text: String, candidates: List<String>?, scores: FloatArray?): Boolean {
+      val index = candidates?.indexOfFirst { it.trim() == text } ?: -1
+      val score = scores?.getOrNull(index) ?: return false
+      return score >= 0f && score < 0.4f
+    }
+
     fun bestCandidate(candidates: List<String>?, scores: FloatArray? = null, corroboration: String = "",
                       isControl: (String) -> Boolean = VoiceAlarmCommands::isStop): String {
       val words = candidates.orEmpty()
@@ -156,7 +179,13 @@ class VoiceAlarmNativeRecovery {
     localReason = reason
     return true
   }
-  fun leaveStandby() { if (localReason == LocalReason.STANDBY) localReason = null }
+  fun retryLiveFromButton() {
+    localReason = null
+    disconnects = 0
+    missedSpeech = 0
+    networkErrorsSinceResult = 0
+    networkFailures = 0
+  }
   fun bundledUnavailable(retryAt: Long = Long.MAX_VALUE) { localReason = null; localRetryAt = retryAt }
 
   fun fallbackFor(failure: Failure, spoken: Boolean, localEngineAvailable: Boolean,
@@ -341,7 +370,7 @@ class VoiceAlarmListenWindow(private val idleMs: Long, private val connectingMs:
 
 /** One local decoder endpoint. Keep a short lead-in while idle, then every sample.
  * If it exceeds the bound, use the local final rather than sending a truncated recording. */
-internal class VoiceAlarmEndpointAudio {
+internal class VoiceAlarmEndpointAudio(private val leadInBytes: Int = 16000) {
   private val lead = ArrayDeque<ByteArray>()
   private var leadBytes = 0
   private var recording: java.io.ByteArrayOutputStream? = null
@@ -357,7 +386,7 @@ internal class VoiceAlarmEndpointAudio {
     if (out == null) {
       lead.addLast(buffer.copyOf(count))
       leadBytes += count
-      while (leadBytes > 16000) leadBytes -= lead.removeFirst().size
+      while (leadBytes > leadInBytes) leadBytes -= lead.removeFirst().size
     } else if (out.size() + count <= 60 * 32000) {
       out.write(buffer, 0, count)
     } else {

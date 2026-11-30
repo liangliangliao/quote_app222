@@ -144,10 +144,14 @@ object VoiceAlarmSpeechPolicy {
     }
   }
 
-  fun isVoice(rms: Int, peak: Int, zcr: Int, crest: Int, voiced: Int, noise: Double): Boolean =
-    rms >= maxOf(70.0, noise * 2.2) &&
+  fun isVoice(rms: Int, peak: Int, zcr: Int, crest: Int, voiced: Int, noise: Double,
+              softInput: Boolean = false): Boolean {
+    if (softInput && rms >= maxOf(45.0, noise * 1.7) && peak >= 115 &&
+        zcr in 8..210 && crest in 175..1400 && voiced >= 40) return true
+    return rms >= maxOf(70.0, noise * 2.2) &&
       peak >= maxOf(180.0, noise * 4.0) &&
       zcr in 5..300 && crest in 165..3000 && voiced >= 25
+  }
 
   fun canMuteMusic(output: String, rms: Int, peak: Int): Boolean =
     output != "voice" || (rms >= 700 && peak >= 2200)
@@ -668,6 +672,17 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     if (!acceptedFramesOnly && !mixed && frameOutput != "quiet") {
       mixed = true
       cause = if (changed && before.output == "quiet" && after.output == "quiet") "frame_output_changed" else "frame_" + frameOutput
+    }
+  }
+
+  /** The caller must feed this same first quiet frame to the new decoder. */
+  @Synchronized fun cleanSegmentAfterPlayback(): VoiceAlarmCapture? {
+    if (sealed || quietSpeech || confirmedCue.isNotEmpty() || frameOutput != "quiet" || frameSpokenOutput ||
+        (!spokenPlayback && !(localWake && mixed))) return null
+    return VoiceAlarmCapture(initialEpoch, false, windowId = windowId, acceptedFramesOnly = true,
+      minQuietSpeechMs = minQuietSpeechMs).also {
+      it.recentSources.addAll(beforePlayback.recent)
+      it.recentSources.addAll(afterPlayback.recent)
     }
   }
 

@@ -63,6 +63,26 @@ fun main() {
     }
     check(VoiceAlarmSpeechPolicy.isUsableTranscript("什么是 UNK？"))
   }
+  scenario("the first quiet frame after playback keeps a new question separate from narration") {
+    val overlap = VoiceAlarmCapture(1, true, "voice", windowId = 7, acceptedFramesOnly = true)
+    val refs = VoiceAlarmPlaybackReference.Snapshot(active = listOf("早上好，今天有一些安排。"))
+    val playing = VoiceAlarmFrameStamp(7, 1, "voice", playback = refs)
+    val quiet = VoiceAlarmFrameStamp(7, 2, "quiet",
+      playback = VoiceAlarmPlaybackReference.Snapshot(recent = refs.active))
+    overlap.noteFrame(playing, playing)
+    overlap.noteAcceptedFrame()
+    overlap.noteLocalWake()
+    overlap.noteFrame(playing, quiet)
+    check(overlap.cleanSegmentAfterPlayback() == null)
+    overlap.noteFrame(quiet, quiet)
+    val captured = checkNotNull(overlap.cleanSegmentAfterPlayback())
+    repeat(4) { captured.notePcmVoice(true, 640) }
+    val clean = captured.finish(2, false)
+    check(clean.belongsTo(7) && clean.quietSpeech && !clean.spokenPlayback && !clean.hasPlaybackOverlap)
+    check(clean.isPlaybackEcho("早上好今天有一些安排"))
+    check(VoiceAlarmSpeechPolicy.isVoice(55, 140, 35, 255, 45, 24.0, softInput = true))
+    check(!VoiceAlarmSpeechPolicy.isVoice(55, 140, 35, 255, 45, 24.0))
+  }
   scenario("only an independently verified stop can close an alarm during narration") {
     val ref = VoiceAlarmPlaybackReference.Snapshot(listOf("早上好，新的一天开始了"))
     check(VoiceAlarmCommands.verifiedRecordedStop("早上好新关闭闹钟", ref))

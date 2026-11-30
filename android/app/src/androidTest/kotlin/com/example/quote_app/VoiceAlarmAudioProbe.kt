@@ -153,6 +153,23 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     }
     check(credited) { "No natural endpoint to test for the weekday question" }
   }
+  VoiceAlarmOfflineSpeech.decode(app) { decoder ->
+    val spoken = VoiceAlarmFrameStamp(1, 1, "voice", playback = reference)
+    val quiet = VoiceAlarmFrameStamp(1, 2, "quiet", playback = reference.copy(active = emptyList(), recent = reference.active))
+    val mixedTurn = VoiceAlarmCapture(1, true, "voice", 1, acceptedFramesOnly = true)
+    mixedTurn.noteFrame(spoken, spoken)
+    mixedTurn.noteAcceptedFrame()
+    decoder.acceptWaveForm(prompt, minOf(prompt.size, 64000))
+    mixedTurn.noteLocalWake()
+    mixedTurn.noteFrame(quiet, quiet)
+    val clean = checkNotNull(mixedTurn.cleanSegmentAfterPlayback())
+    decoder.reset()
+    val question = audio("direct")
+    decoder.acceptWaveForm(question, question.size)
+    val words = VoiceAlarmOfflineSpeech.text(decoder.finalResult, true)
+    check(words == "请问现在几点了") { "first question after playback was lost or mixed with narration: $words" }
+    check(!clean.finish(2, false).spokenPlayback)
+  }
   val pausedSpeech = audio("direct") + ByteArray(7 * 32000) + audio("weather")
   val recovered = VoiceAlarmOfflineSpeech.transcribe(app, pausedSpeech)
   check(recovered == "请问现在几点了明天会下雨吗") { "retained PCM lost part of the user turn: $recovered" }

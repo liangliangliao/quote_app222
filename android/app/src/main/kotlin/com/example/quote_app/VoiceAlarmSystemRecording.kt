@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Some installed services silently ignore EXTRA_AUDIO_SOURCE and open the live mic. */
 internal class VoiceAlarmSystemRecording(private val context: Context, private val handler: Handler,
                                         private val isControl: (String) -> Boolean,
+                                        private val isAvailable: (Context) -> Boolean = SpeechRecognizer::isRecognitionAvailable,
                                         private val createEngine: (Context) -> SpeechRecognizer = SpeechRecognizer::createSpeechRecognizer) {
   private var cancelCurrent: (() -> Unit)? = null
   fun cancel() { cancelCurrent?.invoke() }
@@ -26,7 +27,7 @@ internal class VoiceAlarmSystemRecording(private val context: Context, private v
     val writer: ParcelFileDescriptor
     val engine: SpeechRecognizer
     try {
-      if (!SpeechRecognizer.isRecognitionAvailable(context)) { done(local, "no_service"); return }
+      if (!isAvailable(context)) { done(local, "no_service"); return }
       engine = createEngine(context)
       val pipe = try { ParcelFileDescriptor.createPipe() } catch (e: Exception) { engine.destroy(); throw e }
       reader = pipe[0]
@@ -54,11 +55,13 @@ internal class VoiceAlarmSystemRecording(private val context: Context, private v
         override fun onResults(results: Bundle?) {
           if (!active) return
           val consumed = writerDone.get() && runCatching { input.available() == 0 }.getOrDefault(false)
-          val words = VoiceAlarmNativeTurn.bestCandidate(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION),
-            results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES), local, isControl)
+          val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+          val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+          val words = VoiceAlarmNativeTurn.bestCandidate(candidates, scores, local, isControl)
           when {
             !consumed -> finish(local, "input_not_consumed")
-            words.isBlank() -> finish(local, "no_words")
+            !VoiceAlarmSpeechPolicy.isUsableTranscript(words) -> finish(local, "no_words")
+            VoiceAlarmNativeTurn.lowConfidence(words, candidates, scores) -> finish(local, "low_confidence")
             else -> finish(words, "android_pcm")
           }
         }
@@ -81,11 +84,12 @@ internal class VoiceAlarmSystemRecording(private val context: Context, private v
         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
       }
       engine.startListening(intent)
-      handler.postDelayed(timeout, 6500L + pcm.size / 32)
+      handler.postDelayed(timeout, 4000L + (pcm.size / 32L).coerceAtMost(6000L))
       Thread({
         try {
           ParcelFileDescriptor.AutoCloseOutputStream(writer).use {
             it.write(pcm)
+            // Set before close publishes EOF to the other process.
             writerDone.set(true)
           }
         } catch (_: Exception) { handler.post { finish(local, "audio_write_failed") } }
