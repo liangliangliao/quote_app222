@@ -10,6 +10,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import com.example.quote_app.wallpaper.IntimacyMystifyWallpaperService
+import java.io.File
+import java.util.UUID
 
 object IntimacyWallpaperChannel {
     private const val CHANNEL = "com.example.quote_app/intimacy_wallpaper"
@@ -59,6 +61,9 @@ object IntimacyWallpaperChannel {
                         editor.putFloat("afterglowMinSec", numberArg(call, "afterglowMinSec", 20.0).toFloat().coerceIn(3f, 1800f))
                         editor.putFloat("afterglowMaxSec", numberArg(call, "afterglowMaxSec", 90.0).toFloat().coerceIn(3f, 3600f))
                         editor.putString("puzzleImagePaths", call.argument<String>("puzzleImagePaths") ?: "[]")
+                        editor.putBoolean("puzzleWholeImages", call.argument<Boolean>("puzzleWholeImages") ?: false)
+                        editor.putFloat("puzzleImageIntervalSeconds", numberArg(call, "puzzleImageIntervalSeconds", 10.0).toFloat().coerceIn(1f, 1200f))
+                        editor.putBoolean("puzzleVideoSound", call.argument<Boolean>("puzzleVideoSound") ?: false)
                         editor.putString("puzzleRotationMode", call.argument<String>("puzzleRotationMode") ?: "sequential")
                         editor.putInt("puzzleCols", numberArg(call, "puzzleCols", 5.0).toInt().coerceIn(2, 14))
                         editor.putInt("puzzleRows", numberArg(call, "puzzleRows", 7.0).toInt().coerceIn(2, 16))
@@ -88,6 +93,9 @@ object IntimacyWallpaperChannel {
                             "calligraphyPlaylist" to (prefs.getString("calligraphyPlaylist", "[]") ?: "[]"),
                             "calligraphyAiHistory" to (prefs.getString("calligraphyAiHistory", "[]") ?: "[]"),
                             "puzzleImagePaths" to (prefs.getString("puzzleImagePaths", "[]") ?: "[]"),
+                            "puzzleWholeImages" to prefs.getBoolean("puzzleWholeImages", false),
+                            "puzzleImageIntervalSeconds" to prefs.getFloat("puzzleImageIntervalSeconds", 10f).toDouble(),
+                            "puzzleVideoSound" to prefs.getBoolean("puzzleVideoSound", false),
                             "puzzleRotationMode" to (prefs.getString("puzzleRotationMode", "sequential") ?: "sequential"),
                             "puzzleCols" to prefs.getInt("puzzleCols", 5),
                             "puzzleRows" to prefs.getInt("puzzleRows", 7),
@@ -191,30 +199,26 @@ object IntimacyWallpaperChannel {
                         if (srcPath.isNullOrEmpty()) {
                             result.error("NO_PATH", "path missing", null)
                         } else {
-                            try {
-                                val srcFile = java.io.File(srcPath)
-                                if (!srcFile.exists()) {
-                                    result.error("FILE_NOT_FOUND", "source file does not exist", null)
+                            val video = call.argument<Boolean>("video") == true
+                            val filesDir = activity.applicationContext.filesDir
+                            // Videos can be large. Keep file I/O off Flutter's platform thread.
+                            Thread {
+                                val source = File(srcPath)
+                                val prefix = if (video) "puzzle_video_" else "puzzle_src_"
+                                val extension = if (video) {
+                                    source.extension.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,8}")) } ?: "mp4"
                                 } else {
-                                    // 把图片拷贝进 App 私有存储（filesDir，非缓存目录），这样动态壁纸
-                                    // 引擎（可能在系统重启/不同进程上下文中运行）始终能用一个稳定路径
-                                    // 读到图片，不依赖 image_picker 临时文件或 content:// Uri 的持久化
-                                    // 授权。
-                                    //
-                                    // 关键修复：文件名必须带上时间戳+随机数等唯一后缀。早期版本固定用
-                                    // 同一个文件名（puzzle_wallpaper_source.jpg），导致"更换图片"时新图片
-                                    // 覆盖旧文件但路径字符串完全不变——原生引擎判断"是否要重新解码"是按
-                                    // 路径是否变化来判断的，路径没变就永远不会重新加载新图内容，
-                                    // 于是看起来像是"换图失败"。现在每张图片都有独立、稳定的路径，
-                                    // 同时也是支持多图轮换的基础。
-                                    val uniqueName = "puzzle_src_${System.currentTimeMillis()}_${(1000..9999).random()}.jpg"
-                                    val destFile = java.io.File(activity.applicationContext.filesDir, uniqueName)
-                                    srcFile.copyTo(destFile, overwrite = false)
-                                    result.success(destFile.absolutePath)
+                                    "jpg"
                                 }
-                            } catch (t: Throwable) {
-                                result.error("COPY_FAILED", t.message ?: t.javaClass.simpleName, null)
-                            }
+                                val dest = File(filesDir, "$prefix${UUID.randomUUID()}.$extension")
+                                try {
+                                    source.copyTo(dest, overwrite = false)
+                                    activity.runOnUiThread { result.success(dest.absolutePath) }
+                                } catch (error: Exception) {
+                                    dest.delete()
+                                    activity.runOnUiThread { result.error("COPY_FAILED", error.message, null) }
+                                }
+                            }.start()
                         }
                     }
                     "deletePuzzleImageFile" -> {
@@ -223,11 +227,11 @@ object IntimacyWallpaperChannel {
                             result.success(false)
                         } else {
                             try {
-                                val f = java.io.File(path)
+                                val f = File(path)
                                 // 安全检查：只允许删除 App 自己私有存储目录下、以拼图前缀命名的文件，
                                 // 避免被滥用为任意路径删除。
                                 val isOwnFile = f.parentFile?.absolutePath == activity.applicationContext.filesDir.absolutePath &&
-                                        f.name.startsWith("puzzle_src_")
+                                        (f.name.startsWith("puzzle_src_") || f.name.startsWith("puzzle_video_"))
                                 if (isOwnFile && f.exists()) {
                                     result.success(f.delete())
                                 } else {

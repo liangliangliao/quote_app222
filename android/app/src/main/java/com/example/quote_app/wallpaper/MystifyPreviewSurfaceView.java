@@ -28,11 +28,17 @@ public final class MystifyPreviewSurfaceView extends SurfaceView implements Surf
         if (released) return;
         stopRenderer();
         renderThread = new IntimacyMystifyWallpaperService.GLRenderThread(getContext().getApplicationContext(), holder, true);
-        renderThread.setVisible(true);
+        renderThread.setVisible(getWindowVisibility() == VISIBLE);
         int w = Math.max(2, getWidth());
         int h = Math.max(2, getHeight());
         renderThread.resize(w, h);
         renderThread.start();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (renderThread != null) renderThread.setVisible(visibility == VISIBLE);
     }
 
     @Override

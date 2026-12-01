@@ -499,12 +499,12 @@ class _ConceptHierarchyViewState extends State<ConceptHierarchyView> {
                                               fontSize: 18,
                                               fontWeight: FontWeight.w700)),
                                       const SizedBox(height: 5),
-                                      Text(
+                                      Flexible(child: Text(
                                           subtitle(n),
                                           style: const TextStyle(fontSize: 12),
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.center),
+                                          textAlign: TextAlign.center)),
                                     ]))))),
               ),
           ])),

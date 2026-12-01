@@ -50,13 +50,12 @@ dependencyResolutionManagement {
             mavenCentral()
             // Keep AndroidX version metadata out of Flutter-only mirrors; a
             // mirror 522 must not block artifacts available from Google Maven.
-            maven {
-                url 'https://storage.flutter-io.cn/download.flutter.io'
-                content { includeGroup 'io.flutter' }
-            }
-            maven {
-                url 'https://storage.googleapis.com/download.flutter.io'
-                content { includeGroup 'io.flutter' }
+            def flutterEngineRepos = ['https://storage.flutter-io.cn/download.flutter.io',
+                                     'https://storage.googleapis.com/download.flutter.io']
+            // GitHub's Android probe timed out fetching debug engine artifacts from the regional mirror.
+            if (System.getenv('GITHUB_ACTIONS') == 'true') flutterEngineRepos = flutterEngineRepos.reverse()
+            flutterEngineRepos.each { location ->
+                maven { url location; content { includeGroup 'io.flutter' } }
             }
             maven {
                 url 'https://pub.dev/download.flutter.io'

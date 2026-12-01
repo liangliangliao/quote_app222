@@ -32,6 +32,14 @@ await_pair() {
   return 1
 }
 
+seed voice_audio
+adb shell pm grant "$task_package" android.permission.RECORD_AUDIO
+if ! seed voice_system_pcm; then
+  adb logcat -d -s AndroidRuntime SpeechRecognizer RecognitionService SpeechRecognitionManagerService > probe-speech-service.txt
+  cat probe-speech-service.txt
+  exit 1
+fi
+if [[ ${1:-all} == voice_audio ]]; then exit 0; fi
 seed kill
 adb shell input keyevent 223
 adb shell am kill "$task_package"
