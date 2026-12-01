@@ -84,6 +84,49 @@ fun main() {
     check(VoiceAlarmSpeechPolicy.isVoice(55, 140, 35, 255, 45, 24.0, softInput = true))
     check(!VoiceAlarmSpeechPolicy.isVoice(55, 140, 35, 255, 45, 24.0))
   }
+  scenario("system mode ignores echoed AI speech even when extra words surround the audible passage") {
+    val playback = listOf("你好，你是想关闭什么功能？")
+    val hallucinated = "光病痛中你好你是想关闭什么功能和声称"
+    check(VoiceAlarmSpeechPolicy.containsPlaybackPassage(hallucinated, playback))
+    val postPlayback = VoiceAlarmCapture.Evidence(emptyList(), mixed = false, quietSpeech = true, recentPlayback = playback)
+    check(postPlayback.isSystemPlaybackEcho(hallucinated))
+    check(!postPlayback.isSystemPlaybackEcho("那你知道怎么关闭蓝牙吗"))
+    val confirmed = VoiceAlarmConversationGate.decide("现在离春节还有多少天", playback, mixed = true, final = true,
+      reliable = true, armed = true, localCommand = false, passive = false, nearEndSpeech = true, spokenPlayback = true,
+      playbackOverlap = VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN, confirmedStatement = true,
+      requireCleanSystemAudio = true)
+    check(confirmed.route == VoiceAlarmConversationGate.Route.RELISTEN && confirmed.text.isEmpty())
+    val clean = VoiceAlarmConversationGate.decide("现在离春节还有多少天", emptyList(), mixed = false, final = true,
+      reliable = true, armed = true, localCommand = false, passive = false, recentPlayback = playback,
+      requireCleanSystemAudio = true)
+    check(clean.route == VoiceAlarmConversationGate.Route.SEND)
+  }
+  scenario("a quiet wake resets an older music recording even when the old segment qualified as quiet speech") {
+    val capture = VoiceAlarmCapture(1, false, windowId = 9, acceptedFramesOnly = true)
+    val music = VoiceAlarmFrameStamp(9, 1, "music")
+    val quiet = VoiceAlarmFrameStamp(9, 2, "quiet")
+    capture.noteFrame(music, music)
+    capture.noteAcceptedFrame()
+    capture.noteFrame(quiet, quiet)
+    repeat(4) { capture.notePcmVoice(true, 640) }
+    check(capture.hasQuietSpeech() && capture.cleanSegmentAfterPlayback() == null)
+    capture.noteLocalWake()
+    val clean = checkNotNull(capture.cleanSegmentAfterPlayback())
+    check(!clean.finish(2, false).hasPlaybackOverlap)
+    check(VoiceAlarmConversationGate.isWakeAddress("闹钟助手！"))
+  }
+  scenario("a misheard stop is withheld without swallowing ordinary questions") {
+    for (words in listOf("关闭那种", "关闭那钟", "闹钟助手，帮我关闭那种。", "关闭弄中关闭我总")) {
+      check(VoiceAlarmCommands.needsStopVerification(words))
+      check(!VoiceAlarmCommands.isStop(words))
+      val decision = VoiceAlarmConversationGate.decide(words, emptyList(), mixed = false, final = true,
+        reliable = true, armed = true, localCommand = false, passive = false, requireCleanSystemAudio = true)
+      check(decision.route == VoiceAlarmConversationGate.Route.RELISTEN &&
+        decision.retryReason == VoiceAlarmConversationGate.RetryReason.UNVERIFIED_STOP)
+    }
+    for (words in listOf("别关闭那种", "关闭那种提醒怎么办", "“关闭那种”", "关闭闹钟"))
+      check(!VoiceAlarmCommands.needsStopVerification(words))
+  }
   scenario("only an independently verified stop can close an alarm during narration") {
     val ref = VoiceAlarmPlaybackReference.Snapshot(listOf("早上好，新的一天开始了"))
     check(VoiceAlarmCommands.verifiedRecordedStop("早上好新关闭闹钟", ref))

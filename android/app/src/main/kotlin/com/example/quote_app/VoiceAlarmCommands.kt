@@ -44,8 +44,13 @@ object VoiceAlarmCommands {
   }
 
   // Only a trigger for replay/re-listening. A similar-sounding word alone never dismisses an alarm.
-  private val unclearStop = Regex("^(?:关闭[闹脑恼弄我][钟中终总]){1,3}$")
-  fun needsStopVerification(text: String) = unclearStop.matches(VoiceAlarmSpeechPolicy.normalized(text)) && !isStop(text)
+  private val unclearStop = Regex("^(?:${stopVerb}(?:[闹脑恼弄我][钟中终总种]|[那哪][钟中终总种])){1,3}$")
+  fun needsStopVerification(text: String): Boolean {
+    val body = VoiceAlarmConversationGate.withoutAddress(text.trim())
+    if (body.firstOrNull() in listOf('“', '「', '『', '"')) return false
+    val words = VoiceAlarmSpeechPolicy.normalized(body).replace(stopPrefix, "").replace(stopSuffix, "")
+    return unclearStop.matches(words) && !isStop(text)
+  }
 
   private val spokenStop = Regex("(?:关闭|关掉|停止|取消|结束).{0,5}(?:闹钟|闹铃|铃声)|(?:闹钟|闹铃|铃声).{0,5}(?:关闭|关掉|停止|取消)")
 

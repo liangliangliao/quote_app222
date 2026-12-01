@@ -276,6 +276,19 @@ object VoiceAlarmSpeechPolicy {
       }
     }
   }
+  /** A recent playback passage with a few stray words around it is still echo. */
+  fun containsPlaybackPassage(text: String, references: List<String>): Boolean {
+    val candidate = echoForm(text)
+    val minimum = maxOf(9, (candidate.length * 3 + 4) / 5)
+    if (references.isEmpty() || candidate.length < minimum ||
+        candidate.none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) return false
+    val passages = candidate.windowed(minimum)
+    return references.any { reference ->
+      val spoken = echoForm(reference)
+      passages.any { it in spoken }
+    }
+  }
+
 }
 
 /** A restricted-grammar decoder may emit unknown words on either side of the wake. */
@@ -323,7 +336,7 @@ class VoiceAlarmPlaybackReference {
 object VoiceAlarmConversationGate {
   enum class Route { ECHO, DRAFT, IGNORE, REVIEW, RELISTEN, OPEN_MIC, LOCAL, SEND }
   enum class PlaybackOverlap { MUSIC, SPOKEN }
-  enum class RetryReason { INCOMPLETE, PLAYBACK_OVERLAP }
+  enum class RetryReason { INCOMPLETE, PLAYBACK_OVERLAP, UNVERIFIED_STOP }
   data class Decision(val route: Route, val text: String, val retryReason: RetryReason? = null)
   private val interruptPhrases = setOf("打断一下", "请打断一下", "先听我说", "请先听我说", "先暂停播报", "请暂停播报",
     "暂停播报", "暂停一下", "先等一下", "我来说", "让我说")
@@ -385,6 +398,8 @@ object VoiceAlarmConversationGate {
     return questionStart.matches(normalized) || normalized.endsWith('吗') ||
       (!reportedSpeech.containsMatchIn(normalized) && questionWords.containsMatchIn(normalized))
   }
+
+  fun isWakeAddress(text: String): Boolean = text.isNotBlank() && withoutAddress(text).isEmpty()
 
   fun isInterruption(text: String) = VoiceAlarmSpeechPolicy.normalized(text) in interruptPhrases
 
@@ -485,7 +500,8 @@ object VoiceAlarmConversationGate {
              armed: Boolean, localCommand: Boolean, passive: Boolean, overlapConfirmed: Boolean = false,
              stableDraft: Boolean = false, nearEndSpeech: Boolean = false, spokenPlayback: Boolean = false,
              playbackOverlap: PlaybackOverlap? = null, recentPlayback: List<String> = emptyList(),
-             allowSpokenDirect: Boolean = true, confirmedStatement: Boolean = false): Decision {
+             allowSpokenDirect: Boolean = true, confirmedStatement: Boolean = false,
+             requireCleanSystemAudio: Boolean = false): Decision {
     val text = raw.trim()
     val prefix = address.find(text)
     val question = prefix?.let { text.substring(it.range.last + 1).trim() }
@@ -512,7 +528,16 @@ object VoiceAlarmConversationGate {
       text.isEmpty() -> Route.DRAFT
       !VoiceAlarmSpeechPolicy.isUsableTranscript(text) -> Route.IGNORE
       VoiceAlarmSpeechPolicy.isEcho(text, echoSources, echoSources.isNotEmpty(), partial = !final) -> Route.ECHO
+      requireCleanSystemAudio && VoiceAlarmSpeechPolicy.containsPlaybackPassage(text, echoSources) -> Route.ECHO
       !final -> Route.DRAFT
+      // Confidence and wording cannot establish who spoke when the frame includes app TTS.
+      requireCleanSystemAudio && spokenPlayback -> return if (confirmedStatement ||
+        (nearEndSpeech && (opensMic || embeddedWake))) {
+        Decision(Route.RELISTEN, "", RetryReason.PLAYBACK_OVERLAP)
+      } else Decision(Route.IGNORE, "")
+      requireCleanSystemAudio && VoiceAlarmCommands.needsStopVerification(text) ->
+        return if (!mixed && (armed || overlapConfirmed)) Decision(Route.RELISTEN, "", RetryReason.UNVERIFIED_STOP)
+        else Decision(Route.IGNORE, "")
       explicitAlarmStop -> Route.LOCAL
       embeddedWake && !(question?.isNotBlank() == true && completeRequestDuringPlayback) ->
         return Decision(Route.OPEN_MIC, "")
@@ -587,6 +612,9 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
       confirmedCue.isNotEmpty() && VoiceAlarmSpeechPolicy.normalized(text).startsWith(confirmedCue)
     fun isPlaybackEcho(text: String) =
       VoiceAlarmSpeechPolicy.isEcho(text, sources + recentPlayback, hasPlaybackOverlap || recentPlayback.isNotEmpty())
+    fun isSystemPlaybackEcho(text: String) = isPlaybackEcho(text) ||
+      VoiceAlarmSpeechPolicy.containsPlaybackPassage(text, sources + recentPlayback)
+
     val canRetryAudio get() = !spokenPlayback && (quietSpeech || nearEndSpeech || !hasPlaybackOverlap)
     // Audio merged across conversation windows is neither from the active window nor from standby.
     fun merge(other: Evidence) = Evidence((sources + other.sources).distinct(), mixed || other.mixed,
@@ -661,7 +689,8 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
   }
   @Synchronized fun noteFrame(before: VoiceAlarmFrameStamp, after: VoiceAlarmFrameStamp) {
     if (sealed) return
-    frameSpokenOutput = before.spokenOutput || after.spokenOutput
+    frameSpokenOutput = before.spokenOutput || after.spokenOutput ||
+      before.playback.active.isNotEmpty() || after.playback.active.isNotEmpty()
     beforePlayback = before.playback
     afterPlayback = after.playback
     if (!acceptedFramesOnly) retainFramePlayback()
@@ -680,8 +709,8 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
 
   /** The caller must feed this same first quiet frame to the new decoder. */
   @Synchronized fun cleanSegmentAfterPlayback(): VoiceAlarmCapture? {
-    if (sealed || quietSpeech || confirmedCue.isNotEmpty() || frameOutput != "quiet" || frameSpokenOutput ||
-        (!spokenPlayback && !(localWake && mixed))) return null
+    if (sealed || confirmedCue.isNotEmpty() || frameOutput != "quiet" || frameSpokenOutput ||
+        !(localWake && mixed || spokenPlayback && !quietSpeech)) return null
     return VoiceAlarmCapture(initialEpoch, false, windowId = windowId, acceptedFramesOnly = true,
       minQuietSpeechMs = minQuietSpeechMs).also {
       it.recentSources.addAll(beforePlayback.recent)
@@ -765,10 +794,14 @@ class VoiceAlarmCapture(private val initialEpoch: Long, initiallyMixed: Boolean,
     sources.addAll(snapshot.active)
     recentSources.addAll(snapshot.recent)
   }
-  @Synchronized fun isPlaybackDraft(text: String, current: VoiceAlarmPlaybackReference.Snapshot): Boolean {
+  @Synchronized fun isPlaybackDraft(text: String, current: VoiceAlarmPlaybackReference.Snapshot,
+                                    requireCleanSystemAudio: Boolean = false): Boolean {
     val references = (sources + recentSources + current.active + current.recent).distinct()
-    return VoiceAlarmSpeechPolicy.isEcho(text, references, references.isNotEmpty(), partial = true)
+    return VoiceAlarmSpeechPolicy.isEcho(text, references, references.isNotEmpty(), partial = true) ||
+      (requireCleanSystemAudio && VoiceAlarmSpeechPolicy.containsPlaybackPassage(text, references))
   }
+  @Synchronized fun hasNativeSpokenOverlap(currentSpokenEpoch: Long) = spokenPlayback ||
+    (initialSpokenEpoch != null && currentSpokenEpoch != initialSpokenEpoch)
   @Synchronized fun containsSpokenFrames() = spokenPlayback
   @Synchronized fun containsPlaybackFrames() = mixed
   @Synchronized fun hasQuietSpeech() = quietSpeech

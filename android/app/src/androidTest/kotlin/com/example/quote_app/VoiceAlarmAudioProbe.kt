@@ -196,6 +196,16 @@ internal fun verifyVoiceAlarmAudio(app: Context, fixtures: Context): String {
     val decoded = VoiceAlarmOfflineSpeech.transcribe(app, isolated.pcm, requireConfidentWords = true)
     check(isolated.boundedByQuiet && decoded == expected) { "quiet replay lost words in $fixture: $decoded" }
   }
+  val reply = listOf("你好，你是想关闭什么功能？")
+  val echoPcm = audio("music_lead") + audio("reply_echo") + audio("music_tail")
+  val misheardReply = VoiceAlarmOfflineSpeech.transcribe(app, echoPcm)
+  check(misheardReply.isNotBlank())
+  val echoRoute = VoiceAlarmConversationGate.decide(misheardReply, reply, mixed = true, final = true,
+    reliable = true, armed = true, localCommand = false, passive = false, nearEndSpeech = true, spokenPlayback = true,
+    playbackOverlap = VoiceAlarmConversationGate.PlaybackOverlap.SPOKEN, requireCleanSystemAudio = true)
+  check(echoRoute.route in setOf(VoiceAlarmConversationGate.Route.ECHO, VoiceAlarmConversationGate.Route.IGNORE)) {
+    "The system-mode route accepted spoken AI output: $misheardReply / ${echoRoute.route}"
+  }
   val pausedSpeech = audio("direct") + ByteArray(7 * 32000) + audio("weather")
   val recovered = VoiceAlarmOfflineSpeech.transcribe(app, pausedSpeech)
   check(recovered == "请问现在几点了明天会下雨吗") { "retained PCM lost part of the user turn: $recovered" }

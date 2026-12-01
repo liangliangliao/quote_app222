@@ -59,7 +59,7 @@ class VoiceAlarmRingingService : Service() {
       return if (output == "quiet" && android.os.SystemClock.elapsedRealtime() - lastMusicChangeAt < 260L) "tail" else output
     }
     fun voiceOutputTailMs(): Long = if (voiceOutput) 0L else
-      (350L - (android.os.SystemClock.elapsedRealtime() - lastVoiceChangeAt)).coerceAtLeast(0L)
+      (550L - (android.os.SystemClock.elapsedRealtime() - lastVoiceChangeAt)).coerceAtLeast(0L)
     private var service: VoiceAlarmRingingService? = null
     fun isMusicIntroPending(): Boolean = service?.musicIntro != null
     fun canPauseReminderForListening(): Boolean = service?.canPauseReminder() == true
