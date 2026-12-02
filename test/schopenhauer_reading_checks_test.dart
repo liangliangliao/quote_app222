@@ -385,6 +385,109 @@ void main() {
     });
   });
 
+  group('concept paths: one start, different routes, different verdicts', () {
+    Map<String, dynamic> base(List<dynamic> paths) => {
+          'schema_version': 6,
+          'analysis_purpose': '理解名言',
+          'selection_strategy': '取处境与力量',
+          'material_kind': 'metaphor',
+          'evidence': [
+            {'id': 'e1', 'source': 'A', 'excerpt': '我终于在自己内心发现了一个不可战胜的夏天'}
+          ],
+          'concepts': [
+            _concept('c1', '内在力量', '人内心未被击垮的力量'),
+          ],
+          'paths': paths,
+        };
+    SemanticScope parse(List<dynamic> paths) => SemanticScope.parse(
+        base(paths), [const ScopeSource('A', _camus)]);
+    Map<String, dynamic> route(String id, List<dynamic> steps,
+            {String verdict = '善（好）'}) =>
+        {
+          'id': id,
+          'title': '路径$id',
+          'start_id': 'c1',
+          'steps': steps,
+          'verdict': {'label': verdict, 'criterion': '相对于想好好活下去的目的'},
+          'status': 'interpretation',
+        };
+    List<Map<String, String>> chain(List<String> labels) => [
+          for (final l in labels) {'label': l, 'link': '与上一个概念共有的部分'}
+        ];
+
+    test('two long routes from the same concept are kept in order', () {
+      final v = parse([
+        route('1', chain(['直面逆境', '不再依赖外部条件', '内心稳定', '能继续行动', '承担所爱', '意义'])),
+        route('2', chain(['硬撑', '压抑感受', '疲惫', '自欺', '失去所爱']), verdict: '恶（坏）'),
+      ]);
+      expect(v.paths.length, 2);
+      expect(v.paths.first.start, '内在力量');
+      expect(v.paths.first.startId, 'c1');
+      expect(v.paths.first.steps.map((s) => s.label).first, '直面逆境');
+      expect(v.paths.first.steps.length, 6);
+      expect(v.paths.last.verdict, '恶（坏）');
+      expect(v.issues, isEmpty);
+      expect(v.availableViews.map((e) => e.name), contains('paths'));
+    });
+
+    test('repeated concepts are dropped and plain-string steps are accepted',
+        () {
+      final v = parse([
+        route('1', ['直面逆境', {'label': '直面逆境', 'link': '重复'}, '内心稳定', '内在力量'])
+      ]);
+      expect(v.paths.single.steps.map((s) => s.label).toList(), ['直面逆境', '内心稳定']);
+    });
+
+    test('a route with fewer than two steps is refused, the others stay', () {
+      final v = parse([
+        route('1', chain(['直面逆境', '内心稳定', '能继续行动'])),
+        route('2', chain(['硬撑'])),
+      ]);
+      expect(v.paths.length, 1);
+      expect(v.issues.single.message, contains('至少需要两个'));
+    });
+
+    test('paths survive the cache round trip', () {
+      final v = parse([route('1', chain(['直面逆境', '内心稳定']))]);
+      final again = SemanticScope.parse(
+          jsonDecode(jsonEncode(v.toJson())), [const ScopeSource('A', _camus)]);
+      expect(again.paths.single.steps.length, 2);
+      expect(again.paths.single.criterion, '相对于想好好活下去的目的');
+    });
+
+    test('fewer than two routes is sent back, short routes are only advice',
+        () {
+      final one = parse([route('1', chain(['直面逆境', '内心稳定']))]);
+      final issues = ReadingMapQuality.structureIssues(one,
+          requestedViews: const ['paths']);
+      final count = issues.singleWhere((i) => i.path == 'reading.paths_count');
+      expect(count.retryable, isTrue);
+      expect(count.message, contains('至少两条'));
+      final two = parse([
+        route('1', chain(['直面逆境', '内心稳定'])),
+        route('2', chain(['硬撑', '疲惫']), verdict: '恶（坏）'),
+      ]);
+      final advice = ReadingMapQuality.structureIssues(two,
+          requestedViews: const ['paths']);
+      expect(advice.any((i) => i.path == 'reading.paths_count'), isFalse);
+      expect(
+          advice.singleWhere((i) => i.path == 'reading.paths_short').retryable,
+          isFalse);
+      final same = ReadingMapQuality.structureIssues(
+          parse([
+            route('1', chain(['直面逆境', '内心稳定'])),
+            route('2', chain(['硬撑', '疲惫'])),
+          ]),
+          requestedViews: const ['paths']);
+      expect(same.any((i) => i.path == 'reading.paths_same_verdict'), isTrue);
+      expect(
+          ReadingMapQuality.structureIssues(one,
+                  requestedViews: const ['hierarchy'])
+              .any((i) => i.path.startsWith('reading.paths')),
+          isFalse);
+    });
+  });
+
   test('guidance v9 carries the reading principles for every graph', () {
     expect(SchopenhauerGuidance.version, 9);
     for (final needle in [

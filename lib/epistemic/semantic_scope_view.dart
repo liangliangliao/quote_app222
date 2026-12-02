@@ -284,6 +284,7 @@ class _SemanticScopePanelState extends State<SemanticScopePanel> {
               onExpand: busy ? null : (id) => _analyze(id),
               onRegenerate: busy ? null : () => _analyze(null, EpistemicViewKind.circles),
               onRequestGrounds: busy ? null : () => _analyze(null, EpistemicViewKind.grounds),
+              onRequestPaths: busy ? null : () => _analyze(null, EpistemicViewKind.paths),
               onOpenConcept: widget.onOpenConcept == null
                   ? null
                   : (id) => widget.onOpenConcept!(id, value))
@@ -356,7 +357,7 @@ class SemanticScopeView extends StatefulWidget {
   final bool guidedReading;
   final EpistemicViewKind? preferredView;
   final ValueChanged<String>? onExpand, onOpenConcept;
-  final VoidCallback? onRegenerate, onRequestGrounds;
+  final VoidCallback? onRegenerate, onRequestGrounds, onRequestPaths;
   final Map<String, String> imagePaths;
   const SemanticScopeView(
       {super.key,
@@ -370,6 +371,7 @@ class SemanticScopeView extends StatefulWidget {
       this.onExpand,
       this.onRegenerate,
       this.onRequestGrounds,
+      this.onRequestPaths,
       this.onOpenConcept,
       this.imagePaths = const {}});
   @override
@@ -379,6 +381,16 @@ class SemanticScopeView extends StatefulWidget {
 class _SemanticScopeViewState extends State<SemanticScopeView> {
   int selected = 0;
   EpistemicViewKind? chosen;
+  void _showPathNote(String title, String body) => showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+              title: Text(title),
+              content: Text(body),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('关闭'))
+              ]));
   @override
   void didUpdateWidget(SemanticScopeView old) {
     super.didUpdateWidget(old);
@@ -411,6 +423,12 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
     if (widget.onRequestGrounds != null &&
         !views.contains(EpistemicViewKind.grounds)) {
       views.add(EpistemicViewKind.grounds);
+    }
+    // Concept paths are made for a purpose, so they too can be requested on
+    // any reading.
+    if (widget.onRequestPaths != null &&
+        !views.contains(EpistemicViewKind.paths)) {
+      views.add(EpistemicViewKind.paths);
     }
     final active = views.contains(preferred)
         ? preferred
@@ -527,6 +545,41 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
       ],
       if (active == EpistemicViewKind.connections)
         ConceptCirclePreview(value: value, onExpand: widget.onExpand, onOpen: widget.onOpenConcept),
+      if (active == EpistemicViewKind.paths) ...[
+        const Text('概念路径 · 同一出发点，不同路径',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+                '每一步只表示与前一个概念有共同的部分，不是必然的因果；走哪条路取决于目的，'
+                '所以同一个出发点可以走到不同甚至相反的价值判断。点一个概念，看它与上一个概念共有什么。',
+                style: TextStyle(fontSize: 12))),
+        if (value.paths.isEmpty)
+          const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('这次结果还没有概念路径。')),
+        if (value.paths.isNotEmpty)
+          Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final entry in value.paths.indexed)
+                          _PathColumn(entry.$2, entry.$1, _showPathNote),
+                      ]))),
+        if (widget.onRequestPaths != null)
+          Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                      onPressed: widget.onRequestPaths,
+                      icon: const Icon(Icons.auto_awesome),
+                      label: Text(
+                          value.paths.isEmpty ? '设计概念路径' : '重新设计更长的路径')))),
+      ],
       if (active == EpistemicViewKind.grounds) ...[
         const Text('四重根据 · 按当前材料与相关案例展开',
             style: TextStyle(fontWeight: FontWeight.bold)),
@@ -820,4 +873,87 @@ class _SpaceGrid extends CustomPainter {
 
   @override
   bool shouldRepaint(_SpaceGrid old) => false;
+}
+
+const _pathTones = [
+  Color(0xff4d9a78),
+  Color(0xffb86a5c),
+  Color(0xff6a7fc4),
+  Color(0xffb08a3c)
+];
+
+/// One concept path drawn as a column of overlapping ellipses, like adjacent
+/// circles in a meaning-circle map: each ellipse shares a part with the one
+/// above it.
+class _PathColumn extends StatelessWidget {
+  final ConceptPath path;
+  final int index;
+  final void Function(String title, String body) show;
+  const _PathColumn(this.path, this.index, this.show);
+  @override
+  Widget build(BuildContext context) {
+    final tone = _pathTones[index % _pathTones.length];
+    return Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: SizedBox(
+            width: 168,
+            child: Column(children: [
+              Text(path.title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: tone)),
+              Text(path.status == 'example' ? '教学案例中的路径' : '解读 · 不是原文断言',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11)),
+              const SizedBox(height: 6),
+              _PathEllipse(path.start, tone,
+                  strong: true, onTap: () => show(path.start, '各条路径共同的出发点。')),
+              for (final step in path.steps)
+                _PathEllipse(step.label, tone,
+                    onTap: () => show(
+                        step.label,
+                        step.link.isEmpty
+                            ? '没有写出它与上一个概念共有的部分。'
+                            : '与上一个概念共有的部分：${step.link}')),
+              if (path.verdict.isNotEmpty)
+                _PathEllipse(path.verdict, tone,
+                    strong: true,
+                    onTap: () => show(
+                        path.verdict,
+                        path.criterion.isEmpty
+                            ? '没有写明相对于什么目的。'
+                            : '相对于：${path.criterion}')),
+              const SizedBox(height: 10),
+            ])));
+  }
+}
+
+class _PathEllipse extends StatelessWidget {
+  final String label;
+  final Color tone;
+  final bool strong;
+  final VoidCallback onTap;
+  const _PathEllipse(this.label, this.tone,
+      {this.strong = false, required this.onTap});
+  @override
+  Widget build(BuildContext context) => Align(
+      heightFactor: .8,
+      child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+              width: 160,
+              height: 54,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              decoration: BoxDecoration(
+                  color: tone.withValues(alpha: strong ? .28 : .14),
+                  border: Border.all(color: tone, width: strong ? 2.4 : 1.2),
+                  borderRadius:
+                      const BorderRadius.all(Radius.elliptical(80, 27))),
+              child: Text(label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: strong ? FontWeight.w700 : FontWeight.w500)))));
 }

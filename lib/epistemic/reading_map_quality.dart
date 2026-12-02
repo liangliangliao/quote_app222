@@ -142,6 +142,27 @@ class ReadingMapQuality {
             '以原句核心概念为根的一棵树，并让每一支都追到可指认的个别经验；确实没有共同规定时，在判断中写明差异所在。'));
       }
     }
+    if (requestedViews.contains('paths')) {
+      // Same start, different routes, different judgments: fewer than two
+      // routes shows nothing about how the purpose decides the verdict.
+      if (value.paths.length < 2) {
+        issues.add(AnalysisIssue('reading.paths_count',
+            '概念路径不足两条（当前${value.paths.length}条）。请围绕本次考量，从核心概念出发设计至少两条路径：'
+            '相同的出发点，走不同的邻圈，到达不同或相反的价值判断，每条路径尽量长（6到9步）。'));
+      } else {
+        if (value.paths.any((p) => p.steps.length < 5)) {
+          issues.add(const AnalysisIssue('reading.paths_short',
+              '有路径少于5步。链路请尽量长些（6到9步），每一步只写与前一个概念共有的部分。',
+              retryable: false));
+        }
+        final verdicts = {for (final p in value.paths) p.verdict}..remove('');
+        if (verdicts.length < 2) {
+          issues.add(const AnalysisIssue('reading.paths_same_verdict',
+              '各条路径没有到达不同的价值判断，看不出走哪条路会改变结论。请让路径落在不同或相反的价值概念上，并写明各自相对于什么目的。',
+              retryable: false));
+        }
+      }
+    }
     if (requestedViews.contains('grounds')) {
       // Advice only: a sentence may truly lack a form, but then a related case
       // that is marked as a case should carry it, or the gap should be said.

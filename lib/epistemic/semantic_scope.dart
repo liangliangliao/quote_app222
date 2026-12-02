@@ -24,10 +24,39 @@ enum EpistemicViewKind {
   abstraction('直观与抽象'),
   hierarchy('概念树'),
   connections('语义关系'),
+  paths('概念路径'),
   judgment('判断力');
 
   const EpistemicViewKind(this.label);
   final String label;
+}
+
+/// One step on a concept path: a concept, and what it shares with the
+/// previous concept (why the two lie next to each other).
+class PathStep {
+  final String label, link;
+  const PathStep(this.label, this.link);
+  Map<String, dynamic> toJson() => {'label': label, 'link': link};
+}
+
+/// A route of overlapping concepts from a shared starting concept to a value
+/// concept (善/恶, 应该/不应该 ...). Adjacent concepts only share a part: the
+/// route is an interpretation made for a purpose, not a causal chain, and
+/// other routes from the same start can end in the opposite judgment.
+class ConceptPath {
+  final String id, title, startId, start, verdict, criterion, status;
+  final List<PathStep> steps;
+  const ConceptPath(this.id, this.title, this.startId, this.start, this.steps,
+      {this.verdict = '', this.criterion = '', this.status = 'interpretation'});
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'start_id': startId,
+        'start': start,
+        'steps': steps.map((s) => s.toJson()).toList(),
+        'verdict': {'label': verdict, 'criterion': criterion},
+        'status': status,
+      };
 }
 
 /// Request context also participates in cache and pending-request identity.
@@ -348,6 +377,7 @@ class SemanticScope {
   final String analysisPurpose, selectionStrategy;
   final List<AlignedAnalysisCase> alignedCases;
   final List<SemanticProposition> propositions;
+  final List<ConceptPath> paths;
   bool get legacy => sourceVersion < version;
   const SemanticScope(this.relations, this.grounds,
       {this.model = '',
@@ -355,6 +385,7 @@ class SemanticScope {
       this.materialKind = 'unknown',
       this.analysisPurpose = '', this.selectionStrategy = '', this.alignedCases = const [],
       this.propositions = const [],
+      this.paths = const [],
       this.concepts = const [],
       this.hierarchy = const [],
       this.meaningLinks = const [],
@@ -366,6 +397,7 @@ class SemanticScope {
       alignedCases.isNotEmpty || propositions.isNotEmpty ||
       relations.isNotEmpty ||
       grounds.isNotEmpty ||
+      paths.isNotEmpty ||
       concepts.isNotEmpty ||
       meaningLinks.isNotEmpty ||
       judgments.isNotEmpty;
@@ -390,6 +422,7 @@ class SemanticScope {
           EpistemicViewKind.abstraction,
         if (classEdges.isNotEmpty || hierarchy.any((e) => ['mediation', 'grounding', 'instance'].contains(e.kind))) EpistemicViewKind.hierarchy,
         if (meaningLinks.isNotEmpty || relations.any((r) => r.scope == null && r.nodeIds.length == 2)) EpistemicViewKind.connections,
+        if (paths.isNotEmpty) EpistemicViewKind.paths,
         if (propositions.isNotEmpty ||
             judgments.isNotEmpty ||
             relations.any((r) => r.scope == null))
@@ -1150,6 +1183,50 @@ class SemanticScope {
           intersectionId: r.intersectionId,
           outcome: 'needs_context');
     }
+    // Concept paths are interpretations made for a purpose, so they carry no
+    // source citation of their own; they start from the quote's core concept.
+    final paths = <ConceptPath>[];
+    for (final entry in items('paths', 4).indexed) {
+      attempt('paths[${entry.$1}]', () {
+        final m = insightObject(entry.$2);
+        final byLabel = nodes.values
+            .where((n) => n.kind == 'concept' && n.label == insightText(m, 'start'))
+            .toList();
+        final core = nodes.values
+            .where((n) => n.kind == 'concept' && n.role == 'core')
+            .toList();
+        final anchor = nodes[insightText(m, 'start_id')] ??
+            (byLabel.length == 1
+                ? byLabel.single
+                : core.isNotEmpty
+                    ? core.first
+                    : null);
+        final startLabel = anchor?.label ?? insightText(m, 'start');
+        if (startLabel.isEmpty) throw const FormatException('概念路径缺少共同的出发点');
+        final steps = <PathStep>[];
+        final seen = <String>{startLabel};
+        for (final raw in m['steps'] is List ? m['steps'] as List : const []) {
+          final step = raw is Map ? insightObject(raw) : <String, dynamic>{'label': raw};
+          final label = insightText(step, 'label');
+          if (label.isEmpty || label.runes.length > 30 || !seen.add(label)) continue;
+          steps.add(PathStep(label, insightText(step, 'link')));
+          if (steps.length == 12) break;
+        }
+        if (steps.length < 2) throw const FormatException('概念路径至少需要两个相邻概念');
+        final verdict = m['verdict'] is Map
+            ? insightObject(m['verdict'])
+            : <String, dynamic>{'label': m['verdict']};
+        paths.add(ConceptPath(
+            insightText(m, 'id').isEmpty ? 'path${entry.$1 + 1}' : insightText(m, 'id'),
+            insightText(m, 'title').isEmpty ? '路径${entry.$1 + 1}' : insightText(m, 'title'),
+            anchor?.id ?? '',
+            startLabel,
+            steps,
+            verdict: insightText(verdict, 'label'),
+            criterion: insightText(verdict, 'criterion'),
+            status: insightText(m, 'status') == 'example' ? 'example' : 'interpretation'));
+      });
+    }
     // Persist diagnostics so a partial cached response can still be repaired.
     for (final raw in items('issues', 60)) {
       final m = insightObject(raw),
@@ -1166,6 +1243,7 @@ class SemanticScope {
     final recommendation = insightText(map, 'recommended_view');
     final result = SemanticScope(relations, grounds,
         alignedCases: alignedCases,
+        paths: paths,
         analysisPurpose: insightText(map, 'analysis_purpose'),
         selectionStrategy: insightText(map, 'selection_strategy'),
         sourceVersion:
@@ -1220,6 +1298,7 @@ class SemanticScope {
         materialKind:
             other.materialKind == 'unknown' ? materialKind : other.materialKind,
         alignedCases: combine(alignedCases, other.alignedCases, (c) => c.id),
+        paths: combine(paths, other.paths, (p) => p.id),
         analysisPurpose: other.analysisPurpose.isEmpty ? analysisPurpose : other.analysisPurpose,
         selectionStrategy: other.selectionStrategy.isEmpty ? selectionStrategy : other.selectionStrategy,
         propositions: combine(propositions, other.propositions, (p) => p.id),
@@ -1248,6 +1327,7 @@ class SemanticScope {
         'judgments': judgments.map((j) => j.toJson()).toList(),
         'relations': relations.map((r) => r.toJson()).toList(),
         'grounds': grounds.map((g) => g.toJson()).toList(),
+        'paths': paths.map((p) => p.toJson()).toList(),
         'issues': issues.map((e) => e.toJson()).toList(),
       };
 }
