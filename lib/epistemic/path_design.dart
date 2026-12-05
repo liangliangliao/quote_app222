@@ -83,7 +83,7 @@ ${jsonEncode(data)}''';
   }
 
   /// Reads a reply and keeps only routes that hold together. At most [count]
-  /// routes are kept; each refusal comes with its reason.
+  /// routes are kept; every refusal comes with its reason.
   static PathBatch parse(dynamic raw,
       {required SemanticScope current,
       required PathGoal goal,
