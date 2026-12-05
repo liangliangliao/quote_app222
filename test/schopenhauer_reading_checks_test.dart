@@ -455,6 +455,19 @@ void main() {
       expect(again.paths.single.criterion, '相对于想好好活下去的目的');
     });
 
+    test('routes to a chosen goal do not count as contrast paths', () {
+      final value = parse([
+        {
+          ...route('1', chain(['接受现实', '重新解释处境', '做出选择', '掌控感', '行动'])),
+          'kind': 'means',
+        }
+      ]);
+      expect(value.paths.single.isMeans, isTrue);
+      final issues = ReadingMapQuality.structureIssues(value,
+          requestedViews: const ['paths']);
+      expect(issues.any((i) => i.path == 'reading.paths_count'), isTrue);
+    });
+
     test('fewer than two routes is sent back, short routes are only advice',
         () {
       final one = parse([route('1', chain(['直面逆境', '内心稳定']))]);

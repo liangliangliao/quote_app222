@@ -8,6 +8,7 @@ import '../models/quote_insight.dart';
 import '../services/unified_ai_service.dart';
 import 'cognitive_store.dart';
 import 'schopenhauer_guidance.dart';
+import 'path_design.dart';
 import 'semantic_scope.dart';
 
 class SemanticScopeService {
@@ -142,6 +143,27 @@ class SemanticScopeService {
 
   /// Local validation never starts another paid request. Repair and independent
   /// verification have explicit actions and budgets.
+  /// Designs routes to one goal the reader chose. A dedicated, short request:
+  /// the reading is not regenerated, so the concepts, circles, grounds and the
+  /// routes the reader already has stay exactly as they are.
+  Future<PathBatch> designPaths(List<ScopeSource> sources,
+      SemanticScope current, PathGoal goal, int count) async {
+    if (sources.isEmpty || goal.label.trim().isEmpty) {
+      throw ArgumentError('需要原句和一个明确的目的或终点');
+    }
+    final config = await ai.resolveGlobalConfig();
+    if (!config.available) {
+      throw StateError('请在设置中配置可用的文字 AI，再设计概念路径');
+    }
+    final raw = await _request(
+        PathDesign.prompt(
+            sources: sources, current: current, goal: goal, count: count),
+        config,
+        maxTokens: 7000,
+        action: 'paths');
+    return PathDesign.parse(raw, current: current, goal: goal, count: count);
+  }
+
   Future<SemanticScope> validateResponse(dynamic raw, List<ScopeSource> sources,
           String focus, UnifiedAiResolvedConfig config,
           {SemanticContext context = const SemanticContext()}) async =>

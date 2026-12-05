@@ -18,6 +18,7 @@ import 'package:quote_app/services/unified_ai_service.dart';
 import 'fixtures/schopenhauer_forms.dart';
 import 'fixtures/meaning_relations.dart';
 import 'quote_knowledge_circles_test.dart' as knowledge_circle_tests;
+import 'path_design_test.dart' as path_design_tests;
 import 'schopenhauer_circles_test.dart' as circle_tests;
 import 'schopenhauer_reading_checks_test.dart' as reading_check_tests;
 
@@ -50,6 +51,7 @@ void main() {
   group('schopenhauer circles', circle_tests.main);
   group('schopenhauer reading checks', reading_check_tests.main);
   group('quote knowledge circles', knowledge_circle_tests.main);
+  group('path design', path_design_tests.main);
   setUpAll(() async {
     await (FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     final font=File('/tmp/quote-preview-cjk.otf');

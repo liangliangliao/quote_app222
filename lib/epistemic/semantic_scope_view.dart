@@ -8,6 +8,7 @@ import 'concept_meaning_network.dart';
 import 'concept_circle_preview.dart';
 import 'concept_hierarchy_view.dart';
 import 'ground_coverage.dart';
+import 'path_design.dart';
 import 'semantic_scope.dart';
 import 'cognitive_mode.dart';
 import 'semantic_scope_service.dart';
@@ -52,6 +53,7 @@ class _SemanticScopePanelState extends State<SemanticScopePanel> {
   late final service = widget.service ?? SemanticScopeService();
   SemanticScope? result;
   bool busy = false, readingCache = false;
+  String pathNotice = '';
   String? error;
   String? verification;
   AiOperation? operation;
@@ -181,6 +183,101 @@ class _SemanticScopePanelState extends State<SemanticScopePanel> {
     }
   }
 
+  /// Routes to a goal are designed on their own request: the reading, its
+  /// circles and the routes already made stay as they are, and the result is
+  /// saved with the reading.
+  Future<void> _designPaths(String label, String criterion, int count) async {
+    final current = result;
+    if (current == null || busy) return;
+    final n = ++generation;
+    setState(() {
+      busy = true;
+      error = null;
+      pathNotice = '';
+    });
+    try {
+      final known = current.goals.where((g) => g.label == label).toList();
+      final goal = known.isNotEmpty
+          ? known.first
+          : PathGoal('goal${DateTime.now().millisecondsSinceEpoch}', label,
+              criterion: criterion);
+      operation = AiOperation(SemanticScopeService.requestPurpose);
+      final batch = await AiRequestAudit.runOperation(operation!,
+          () => service.designPaths(widget.sources, current, goal, count));
+      if (mounted && n == generation) {
+        final next = current.withPaths(
+            paths: [...current.paths, ...batch.paths],
+            goals: known.isNotEmpty ? current.goals : [...current.goals, goal]);
+        setState(() => result = next);
+        widget.onResult?.call(next);
+        await _keep(next, n);
+        if (mounted && n == generation) {
+          final short = batch.paths.length < count
+              ? '要求 $count 条，只得到 ${batch.paths.length} 条合格路径。'
+              : '';
+          final why = batch.rejected.isEmpty
+              ? ''
+              : '未采用：${batch.rejected.join('；')}。';
+          if (short.isNotEmpty || why.isNotEmpty) {
+            setState(() => pathNotice = '$short$why');
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted && n == generation) {
+        setState(() => error = e is SemanticRequestException
+            ? e.message
+            : e is FormatException
+                ? e.message
+                : e is StateError
+                    ? e.message
+                    : '路径暂未设计完成，请检查文字 AI 设置后重试');
+      }
+    } finally {
+      if (mounted && n == generation) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _keep(SemanticScope next, int n) async {
+    try {
+      await service.remember(widget.sources, widget.focus, next,
+          context: widget.analysisContext);
+    } catch (_) {
+      if (mounted && n == generation) {
+        setState(() => pathNotice = '已显示，暂未保存；可稍后重试。');
+      }
+    }
+  }
+
+  Future<void> _addGoal(String label, String criterion) async {
+    final current = result;
+    final name = label.trim();
+    if (current == null || name.isEmpty || current.goals.any((g) => g.label == name)) return;
+    final next = current.withPaths(goals: [
+      ...current.goals,
+      PathGoal('goal${DateTime.now().millisecondsSinceEpoch}', name,
+          criterion: criterion.trim())
+    ]);
+    setState(() => result = next);
+    widget.onResult?.call(next);
+    await _keep(next, generation);
+  }
+
+  Future<void> _removeGoal(String label) async {
+    final current = result;
+    if (current == null) return;
+    final next = current.withPaths(goals: [
+      for (final g in current.goals)
+        if (g.label != label) g
+    ], paths: [
+      for (final p in current.paths)
+        if (!(p.isMeans && p.verdict == label)) p
+    ]);
+    setState(() => result = next);
+    widget.onResult?.call(next);
+    await _keep(next, generation);
+  }
+
   @override
   void dispose() {
     operation?.cancellation.cancel();
@@ -285,6 +382,10 @@ class _SemanticScopePanelState extends State<SemanticScopePanel> {
               onRegenerate: busy ? null : () => _analyze(null, EpistemicViewKind.circles),
               onRequestGrounds: busy ? null : () => _analyze(null, EpistemicViewKind.grounds),
               onRequestPaths: busy ? null : () => _analyze(null, EpistemicViewKind.paths),
+              onDesignPaths: busy ? null : _designPaths,
+              onAddGoal: busy ? null : _addGoal,
+              onRemoveGoal: busy ? null : _removeGoal,
+              pathNotice: pathNotice,
               onOpenConcept: widget.onOpenConcept == null
                   ? null
                   : (id) => widget.onOpenConcept!(id, value))
@@ -358,6 +459,12 @@ class SemanticScopeView extends StatefulWidget {
   final EpistemicViewKind? preferredView;
   final ValueChanged<String>? onExpand, onOpenConcept;
   final VoidCallback? onRegenerate, onRequestGrounds, onRequestPaths;
+
+  /// Routes to a goal the reader chose, and the reader's own goals.
+  final void Function(String label, String criterion, int count)? onDesignPaths;
+  final void Function(String label, String criterion)? onAddGoal;
+  final ValueChanged<String>? onRemoveGoal;
+  final String pathNotice;
   final Map<String, String> imagePaths;
   const SemanticScopeView(
       {super.key,
@@ -372,6 +479,10 @@ class SemanticScopeView extends StatefulWidget {
       this.onRegenerate,
       this.onRequestGrounds,
       this.onRequestPaths,
+      this.onDesignPaths,
+      this.onAddGoal,
+      this.onRemoveGoal,
+      this.pathNotice = '',
       this.onOpenConcept,
       this.imagePaths = const {}});
   @override
@@ -381,6 +492,41 @@ class SemanticScopeView extends StatefulWidget {
 class _SemanticScopeViewState extends State<SemanticScopeView> {
   int selected = 0;
   EpistemicViewKind? chosen;
+  String? goalPick;
+  int pathCount = PathDesign.defaultCount;
+  Future<void> _addGoalDialog() async {
+    final label = TextEditingController(), why = TextEditingController();
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+                title: const Text('添加目的／终点'),
+                content: Column(mainAxisSize: MainAxisSize.min, children: [
+                  TextField(
+                      controller: label,
+                      autofocus: true,
+                      maxLength: 40,
+                      decoration: const InputDecoration(
+                          labelText: '目的、终点或方向', hintText: '例如：不被击垮的内在力量')),
+                  TextField(
+                      controller: why,
+                      maxLength: 80,
+                      decoration: const InputDecoration(labelText: '为什么值得追求（可选）')),
+                ]),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('取消')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('添加')),
+                ]));
+    final name = label.text.trim(), reason = why.text.trim();
+    if (ok == true && name.isNotEmpty) {
+      widget.onAddGoal?.call(name, reason);
+      setState(() => goalPick = name);
+    }
+  }
+
   void _showPathNote(String title, String body) => showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -554,11 +700,11 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
                 '每一步只表示与前一个概念有共同的部分，不是必然的因果；走哪条路取决于目的，'
                 '所以同一个出发点可以走到不同甚至相反的价值判断。点一个概念，看它与上一个概念共有什么。',
                 style: TextStyle(fontSize: 12))),
-        if (value.paths.isEmpty)
+        if (value.paths.every((p) => p.isMeans))
           const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('这次结果还没有概念路径。')),
-        if (value.paths.isNotEmpty)
+              child: Text('这次结果还没有对照路径。')),
+        if (value.paths.any((p) => !p.isMeans))
           Padding(
               padding: const EdgeInsets.only(top: 12),
               child: SingleChildScrollView(
@@ -566,7 +712,10 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
                   child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (final entry in value.paths.indexed)
+                        for (final entry in [
+                          for (final p in value.paths)
+                            if (!p.isMeans) p
+                        ].indexed)
                           _PathColumn(entry.$2, entry.$1, _showPathNote),
                       ]))),
         if (widget.onRequestPaths != null)
@@ -577,8 +726,109 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
                   child: FilledButton.tonalIcon(
                       onPressed: widget.onRequestPaths,
                       icon: const Icon(Icons.auto_awesome),
-                      label: Text(
-                          value.paths.isEmpty ? '设计概念路径' : '重新设计更长的路径')))),
+                      label: Text(value.paths.every((p) => p.isMeans)
+                          ? '设计对照路径'
+                          : '重新设计对照路径')))),
+        if (widget.onDesignPaths != null) ...[
+          const Divider(height: 32),
+          const Text('条条大路通罗马 · 通向同一个目的',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                  '选一个目的或终点，也可以自己添加多个，为它设计多条不同的路径。'
+                  '每一步都要写出与上一步的衔接理由，并写明依赖的前提和可能失败之处；'
+                  '想不出的路径不会凑数，重复的、跳步的会被拒绝。已有的内容不会改动。',
+                  style: TextStyle(fontSize: 12))),
+          Builder(builder: (context) {
+            final seen = <String>{};
+            final goals = <PathGoal>[
+              ...value.goals,
+              for (final p in value.paths)
+                if (!p.isMeans && p.verdict.isNotEmpty)
+                  if (!value.goals.any((g) => g.label == p.verdict))
+                    PathGoal('v:${p.verdict}', p.verdict,
+                        criterion: p.criterion, origin: 'model'),
+            ].where((g) => seen.add(g.label)).toList();
+            final pick = goals.any((g) => g.label == goalPick)
+                ? goalPick
+                : (goals.isEmpty ? null : goals.first.label);
+            final goal = pick == null
+                ? null
+                : goals.firstWhere((g) => g.label == pick);
+            final routes = [
+              for (final p in value.paths)
+                if (p.isMeans && p.verdict == pick) p
+            ];
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Wrap(spacing: 8, runSpacing: 4, children: [
+                    for (final g in goals)
+                      InputChip(
+                          label: Text(g.label),
+                          selected: g.label == pick,
+                          onSelected: (_) => setState(() => goalPick = g.label),
+                          onDeleted: g.origin == 'user' &&
+                                  widget.onRemoveGoal != null &&
+                                  value.goals.any((x) => x.label == g.label)
+                              ? () => widget.onRemoveGoal!(g.label)
+                              : null),
+                    ActionChip(
+                        avatar: const Icon(Icons.add, size: 18),
+                        label: const Text('添加目的／终点'),
+                        onPressed: widget.onAddGoal == null ? null : _addGoalDialog),
+                  ])),
+              if (goal != null) ...[
+                Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(children: [
+                      const Text('路径数'),
+                      IconButton(
+                          tooltip: '少一条',
+                          onPressed: pathCount > PathDesign.minCount
+                              ? () => setState(() => pathCount--)
+                              : null,
+                          icon: const Icon(Icons.remove)),
+                      Text('$pathCount'),
+                      IconButton(
+                          tooltip: '多一条',
+                          onPressed: pathCount < PathDesign.maxCount
+                              ? () => setState(() => pathCount++)
+                              : null,
+                          icon: const Icon(Icons.add)),
+                      Expanded(
+                          child: Text('已有 ${routes.length} 条',
+                              textAlign: TextAlign.end,
+                              style: const TextStyle(fontSize: 12))),
+                    ])),
+                SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                        onPressed: () => widget.onDesignPaths!(
+                            goal.label, goal.criterion, pathCount),
+                        icon: const Icon(Icons.auto_awesome),
+                        label: Text('设计 $pathCount 条通向「${goal.label}」的路径'))),
+                if (widget.pathNotice.isNotEmpty)
+                  Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(widget.pathNotice,
+                          style: const TextStyle(fontSize: 12))),
+                if (routes.isNotEmpty)
+                  Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final entry in routes.indexed)
+                                  _PathColumn(entry.$2, entry.$1, _showPathNote),
+                              ]))),
+              ],
+            ]);
+          }),
+        ],
       ],
       if (active == EpistemicViewKind.grounds) ...[
         const Text('四重根据 · 按当前材料与相关案例展开',
@@ -898,10 +1148,19 @@ class _PathColumn extends StatelessWidget {
         child: SizedBox(
             width: 168,
             child: Column(children: [
-              Text(path.title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontWeight: FontWeight.w600, color: tone)),
-              Text(path.status == 'example' ? '教学案例中的路径' : '解读 · 不是原文断言',
+              GestureDetector(
+                  onTap: path.note.isEmpty
+                      ? null
+                      : () => show(path.title, '依赖的前提与可能失败之处：${path.note}'),
+                  child: Text(path.title,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w600, color: tone))),
+              Text(
+                  path.isMeans
+                      ? (path.layer.isEmpty ? '手段' : '手段 · ${path.layer}')
+                      : (path.status == 'example'
+                          ? '教学案例中的路径'
+                          : '解读 · 不是原文断言'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11)),
               const SizedBox(height: 6),
@@ -919,9 +1178,11 @@ class _PathColumn extends StatelessWidget {
                     strong: true,
                     onTap: () => show(
                         path.verdict,
-                        path.criterion.isEmpty
-                            ? '没有写明相对于什么目的。'
-                            : '相对于：${path.criterion}')),
+                        path.isMeans
+                            ? _meansEnd(path)
+                            : (path.criterion.isEmpty
+                                ? '没有写明相对于什么目的。'
+                                : '相对于：${path.criterion}'))),
               const SizedBox(height: 10),
             ])));
   }
@@ -956,4 +1217,12 @@ class _PathEllipse extends StatelessWidget {
                   style: TextStyle(
                       fontSize: 14,
                       fontWeight: strong ? FontWeight.w700 : FontWeight.w500)))));
+}
+
+String _meansEnd(ConceptPath p) {
+  final parts = [
+    if (p.goalLink.isNotEmpty) '最后一步为什么能达成目的：${p.goalLink}',
+    if (p.criterion.isNotEmpty) '为什么值得追求：${p.criterion}',
+  ];
+  return parts.isEmpty ? '没有写明最后一步与目的的关系。' : parts.join('\n\n');
 }
