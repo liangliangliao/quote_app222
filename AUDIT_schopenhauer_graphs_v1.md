@@ -146,3 +146,22 @@
 - `semantic_scope_view.dart`：概念路径页面保留原有对照路径不变，下面新增“条条大路通罗马”：目的芯片（可添加多个，用户自己添加的可删除；原有对照路径的价值概念自动成为可选目的）、路径数加减（默认 5，范围 1 到 12）、“设计 N 条通向「目的」的路径”按钮、已有路径条数、被拒绝或不足时的说明、各路径的椭圆链（点路径名看前提与失败点，点终点看最后一步为什么能达成目的与目的的判准）。新增的目的和路径随解读一起保存，重新打开仍在。
 
 验证：新增 10 个纯逻辑测试（共 45 项）通过，覆盖提示词内容、各项拒绝规则、重复、条数上限、围栏 JSON、目的与路径的缓存往返、已有对照路径保持不变；6 个现有样本解析结果与改动前一致。界面样子和模型实际生成的路径质量未经真机验证。
+
+## 12 构建失败的真实原因（来自日志）：不是 Dart 代码，而是 Flutter 引擎下载镜像 522
+
+“条条大路通罗马”两次构建都失败，用日志核对后确认：Dart 部分已编译通过，失败发生在后面的 Gradle 阶段：
+
+```
+Execution failed for task ':app:mergeReleaseNativeLibs'.
+Could not resolve io.flutter:armeabi_v7a_release:1.0.0-...
+Could not GET 'https://storage.flutter-io.cn/download.flutter.io/.../armeabi_v7a_release-....pom'.
+Received status code 522 from server
+```
+
+原因：`android/settings.gradle` 和 `android/build.gradle` 把国内镜像 `storage.flutter-io.cn` 排在官方存储前面。GitHub 的美国机器访问这个镜像时它返回 522（源站连接超时）。Gradle 只在 404 时才会换下一个仓库，遇到 5xx 会直接中止解析，于是整个构建失败。这与我上一轮的代码改动无关；此前能成功是因为镜像当时可用。
+
+修复：
+- 在 GitHub Actions 上（环境变量 `GITHUB_ACTIONS=true`）把官方存储 `storage.googleapis.com` 放在前面，镜像排后；其他环境（如国内本地构建）仍然镜像优先。共三处。
+- `android/gradle.properties` 增加仓库下载重试次数与退避，作为第二道保险。
+
+注意：本修复只改 Gradle 配置，不改任何 Dart 代码，也没有改工作流文件。
