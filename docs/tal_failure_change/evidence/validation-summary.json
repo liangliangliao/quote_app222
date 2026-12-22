@@ -1,0 +1,29 @@
+{
+  "verified_at_utc": "2026-11-11T14:34:03.149822+00:00",
+  "requirements": "original V1.1; five-step default, case to exercise, two-question follow-up",
+  "flutter_version": "3.35.3",
+  "dart_version": "3.9.2",
+  "related_regression_tests_passed": 204,
+  "tal_tests_included": 59,
+  "flow_widget_tests_included": 16,
+  "rendered_user_journey_tests_passed": 1,
+  "rendered_screens": 11,
+  "counts_overlap": true,
+  "core_analysis": "no_issues",
+  "flutter_bundle": {
+    "status": "passed",
+    "target": "android-arm64",
+    "kernel_bytes": 135348560,
+    "kernel_sha256": "b76653151fdc873486a9de8a793a85e3890a6531816c32c1d182d70365d00121"
+  },
+  "android_apk": {
+    "status": "awaiting_push_and_workflow",
+    "workflow": "Build Android APK",
+    "branch": "codex/tal-failure-change-v1.1",
+    "previous_commit_e083f59_compiled": true,
+    "previous_apk_is_not_this_flow_fix": true
+  },
+  "emulator_tested": false,
+  "physical_device_tested": false,
+  "real_ai_api_calls": 0
+}

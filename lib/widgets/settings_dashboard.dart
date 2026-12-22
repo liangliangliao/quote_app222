@@ -13,6 +13,7 @@ enum SettingsSection {
   parameters,
   semantic,
   modules,
+  prp,
   movies,
   media,
   data,
@@ -31,6 +32,7 @@ enum SettingsSection {
     parameters => '全局 AI 参数',
     semantic => '语义一致性精判',
     modules => '功能模块配置',
+    prp => 'PRP 插件 · 失败成长',
     movies => '电影角色实验室',
     media => '音乐与视频服务',
     data => '文件与数据',
@@ -108,6 +110,15 @@ class SettingsDashboard extends StatelessWidget {
                         onTap: () => onOpen(SettingsSection.ai),
                       ),
                       const SizedBox(height: 9),
+                      _SettingsWideTile(
+                        section: SettingsSection.prp,
+                        icon: Icons.spa_outlined,
+                        subtitle: '启用后可直接开始一次复盘\n缓一缓 · 对账 · 盖印 · 下次回访',
+                        art: _SettingsArt.journal,
+                        onOpen: onOpen,
+                        warm: true,
+                      ),
+                      const SizedBox(height: 9),
                       _pair(
                         _SettingsTile(
                           section: SettingsSection.voice,
@@ -131,7 +142,7 @@ class SettingsDashboard extends StatelessWidget {
                         section: SettingsSection.parameters,
                         icon: Icons.tune_rounded,
                         subtitle:
-                            '请求超时、最大输出 Tokens、Temperature、\nTop P 与重试等通用参数',
+                            '请求超时、Temperature、Top P 与重试等通用参数',
                         art: _SettingsArt.gears,
                         onOpen: onOpen,
                       ),

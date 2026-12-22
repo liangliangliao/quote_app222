@@ -13,13 +13,28 @@ pluginManagement {
 			google()
 			mavenCentral()
 			// Flutter engine Maven repo (required for io.flutter:* artifacts)
-			maven {
-			    url 'https://storage.flutter-io.cn/download.flutter.io'
-			    content { includeGroup 'io.flutter' }
-			}
-			maven {
-			    url 'https://storage.googleapis.com/download.flutter.io'
-			    content { includeGroup 'io.flutter' }
+			// On GitHub Actions the official engine storage is the reliable source: a
+			// mirror 522 aborts dependency resolution instead of falling through to the
+			// next repository. Elsewhere (for example local builds in China) the mirror
+			// stays first.
+			if (System.getenv('GITHUB_ACTIONS') == 'true') {
+			    maven {
+			        url 'https://storage.googleapis.com/download.flutter.io'
+			        content { includeGroup 'io.flutter' }
+			    }
+			    maven {
+			        url 'https://storage.flutter-io.cn/download.flutter.io'
+			        content { includeGroup 'io.flutter' }
+			    }
+			} else {
+			    maven {
+			        url 'https://storage.flutter-io.cn/download.flutter.io'
+			        content { includeGroup 'io.flutter' }
+			    }
+			    maven {
+			        url 'https://storage.googleapis.com/download.flutter.io'
+			        content { includeGroup 'io.flutter' }
+			    }
 			}
 			maven {
 			    url 'https://pub.dev/download.flutter.io'
@@ -50,13 +65,28 @@ dependencyResolutionManagement {
             mavenCentral()
             // Keep AndroidX version metadata out of Flutter-only mirrors; a
             // mirror 522 must not block artifacts available from Google Maven.
-            maven {
-                url 'https://storage.flutter-io.cn/download.flutter.io'
-                content { includeGroup 'io.flutter' }
-            }
-            maven {
-                url 'https://storage.googleapis.com/download.flutter.io'
-                content { includeGroup 'io.flutter' }
+            // On GitHub Actions the official engine storage is the reliable source: a
+            // mirror 522 aborts dependency resolution instead of falling through to the
+            // next repository. Elsewhere (for example local builds in China) the mirror
+            // stays first.
+            if (System.getenv('GITHUB_ACTIONS') == 'true') {
+                maven {
+                    url 'https://storage.googleapis.com/download.flutter.io'
+                    content { includeGroup 'io.flutter' }
+                }
+                maven {
+                    url 'https://storage.flutter-io.cn/download.flutter.io'
+                    content { includeGroup 'io.flutter' }
+                }
+            } else {
+                maven {
+                    url 'https://storage.flutter-io.cn/download.flutter.io'
+                    content { includeGroup 'io.flutter' }
+                }
+                maven {
+                    url 'https://storage.googleapis.com/download.flutter.io'
+                    content { includeGroup 'io.flutter' }
+                }
             }
             maven {
                 url 'https://pub.dev/download.flutter.io'

@@ -48,17 +48,23 @@ void main() {
   ///
   /// [until] 给出后，一旦目标出现就提前返回；否则跑满轮次。固定轮次在并行跑
   /// 多个测试文件时会因为机器变慢而抖动，所以这里按条件收敛而不是按次数。
-  Future<void> settle(WidgetTester tester, {Finder? until}) async {
+  Future<void> settle(WidgetTester tester, {
+    Finder? until,
+    bool Function()? untilCondition,
+  }) async {
     for (int i = 0; i < 60; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pumpAndSettle();
-      if (until != null && until.evaluate().isNotEmpty) return;
-      if (until == null && i >= 5) return;
+      final bool hasCondition = until != null || untilCondition != null;
+      if (hasCondition &&
+          (until == null || until.evaluate().isNotEmpty) &&
+          (untilCondition == null || untilCondition())) return;
+      if (!hasCondition && i >= 5) return;
     }
-    if (until != null) {
-      fail('等不到 $until，界面没有到达预期状态');
+    if (until != null || untilCondition != null) {
+      fail('等不到 $until 或预期的状态，界面没有到达预期状态');
     }
   }
 
@@ -198,8 +204,12 @@ void main() {
       expect(RegExp(r'[0-9%★☆]').hasMatch(rung), isFalse);
     }
 
+    final controller = tester
+        .widget<KindlingListPage>(find.byType(KindlingListPage))
+        .controller;
     await tester.tap(find.text(KCopy.probe4));
-    await settle(tester);
+    await settle(tester, untilCondition: () =>
+        !controller.loading && controller.items.single.latestProbe == 4);
 
     final List<Map<String, Object?>> rows = await tester.runAsync(
           () => db.query('k_probe'),
@@ -221,9 +231,13 @@ void main() {
     await tester.tap(find.text(KCopy.menuRename));
     await settle(tester, until: find.byKey(KindlingListPage.noteKey));
 
+    final controller = tester
+        .widget<KindlingListPage>(find.byType(KindlingListPage))
+        .controller;
     await tester.enterText(find.byKey(KindlingListPage.noteKey), '拖了三个月了');
     await tester.tap(find.text(KCopy.save));
-    await settle(tester);
+    await settle(tester, untilCondition: () =>
+        !controller.loading && controller.items.single.item.note == '拖了三个月了');
 
     final List<Map<String, Object?>> rows =
         await tester.runAsync(() => db.query('k_item')) ??

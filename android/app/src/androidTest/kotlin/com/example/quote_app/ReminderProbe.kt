@@ -17,6 +17,37 @@ class ReminderProbe : Instrumentation() {
         try {
             check(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") { "Disposable emulator only" }
             val phase = options.getString("phase", "kill")
+            if (phase == "voice_system_pcm") {
+                val pcm = context.assets.open("voice_alarm/direct.pcm").use { it.readBytes() }
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pcm).joinToString("") { "%02x".format(it) }
+                fun recognize(input: ByteArray): Pair<String,String>? {
+                    val resultQueue = java.util.concurrent.LinkedBlockingQueue<Pair<String,String>>()
+                    runOnMainSync {
+                        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                        VoiceAlarmSystemRecording(targetContext.applicationContext, handler, VoiceAlarmCommands::isStop) { app ->
+                            android.speech.SpeechRecognizer.createSpeechRecognizer(app, android.content.ComponentName(
+                                app.packageName, "com.example.quote_app.RecordedSpeechProbeService"))
+                        }
+                            .recognize(input, "local fallback") { text, engine -> resultQueue.offer(text to engine) }
+                    }
+                    return resultQueue.poll(20, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                val answer = recognize(pcm)
+                check(answer == (digest to "android_pcm")) { "System did not consume the recorded PCM: $answer" }
+                val ignored = recognize(ByteArray(64000) { 0x7d })
+                check(ignored == ("local fallback" to "input_not_consumed")) { "Accepted words without audio: $ignored" }
+                val weak = recognize(ByteArray(64000) { 0x7c })
+                check(weak == ("local fallback" to "low_confidence")) { "Accepted a low-confidence transcript: $weak" }
+                result.putString("stream", "Verified every byte through Android RecognitionService\nREMINDER_PROBE_READY:$phase\n")
+                finish(-1, result)
+                return
+            }
+            if (phase == "voice_audio") {
+                val outcome = verifyVoiceAlarmAudio(targetContext.applicationContext, context)
+                result.putString("stream", "$outcome\nREMINDER_PROBE_READY:$phase\n")
+                finish(-1, result)
+                return
+            }
             if (phase == "close_repeat") {
                 val ctx = targetContext.applicationContext
                 SQLiteDatabase.openDatabase(File(ctx.applicationInfo.dataDir,"app_flutter/quotes.db").absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use {

@@ -280,11 +280,13 @@ object EvidenceGrowthReminderNative {
             val parent=journey(db,trialId); val profile=parent?.optJSONObject("profile")
             var goal=parent?.optString("title") ?: ""; var action=""; var prediction=""
             var sensitive=profile?.optBoolean("shared_body") == true || (profile != null && profile.optString("risk_class", "NORMAL") != "NORMAL")
-            if (!trialId.startsWith("journey:")) db.rawQuery("SELECT goal_state,action_instruction,prediction,operator_inputs_json FROM evidence_growth_trials WHERE trial_id=?", arrayOf(trialId)).use { t ->
+            if (!trialId.startsWith("journey:")) db.rawQuery("SELECT * FROM evidence_growth_trials WHERE trial_id=?", arrayOf(trialId)).use { t ->
                 if(t.moveToFirst()) {
-                    if(goal.isBlank())goal=t.getString(0) ?: ""
-                    action=t.getString(1) ?: ""; prediction=t.getString(2) ?: ""
-                    sensitive=sensitive || JSONObject(t.getString(3)).optString("sensitive")=="true"
+                    fun field(name: String) = t.getColumnIndex(name).takeIf { it >= 0 }?.let(t::getString).orEmpty()
+                    if (goal.isBlank()) goal = field("goal_state")
+                    action = field("action_instruction")
+                    prediction = field("prediction")
+                    sensitive = sensitive || JSONObject(field("operator_inputs_json").ifBlank { "{}" }).optString("sensitive") == "true"
                 }
             }
             val whenText=java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(c.getLong(2)))

@@ -213,23 +213,21 @@ class _KindlingListPageState extends State<KindlingListPage> {
 
   /// 长按菜单。连续 3 次「不想」时把「放掉」置顶，不主动弹窗劝退。
   Future<void> _openMenu(KItemView view) async {
-    await showModalBottomSheet<void>(
+    final Future<void> Function()? selected =
+        await showModalBottomSheet<Future<void> Function()>(
       context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (BuildContext sheetContext) {
-        ListTile tile(String label, VoidCallback action) {
+        ListTile tile(String label, Future<void> Function() action) {
           return ListTile(
             title: Text(
               label,
               style: const TextStyle(fontSize: 16, color: Color(0xFF2B2B2B)),
             ),
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              action();
-            },
+            onTap: () => Navigator.of(sheetContext).pop(action),
           );
         }
 
@@ -250,12 +248,14 @@ class _KindlingListPageState extends State<KindlingListPage> {
           tile(KCopy.menuRename, () => _rename(view)),
           tile(
             KCopy.menuVerdict,
-            () => KindlingVerdictSheet.show(
-              context,
-              controller: _c,
-              itemId: view.id,
-              title: view.title,
-            ),
+            () async {
+              await KindlingVerdictSheet.show(
+                context,
+                controller: _c,
+                itemId: view.id,
+                title: view.title,
+              );
+            },
           ),
           tile(KCopy.menuResistance, () => _openResistance(view)),
         ];
@@ -270,7 +270,9 @@ class _KindlingListPageState extends State<KindlingListPage> {
         );
       },
     );
-    await _c.load();
+    // Each selected mutation refreshes the controller itself. Await it rather
+    // than starting a concurrent database reload while its sheet is opening.
+    if (selected != null && mounted) await selected();
   }
 
   // ---------------------------------------------------------------- 渲染

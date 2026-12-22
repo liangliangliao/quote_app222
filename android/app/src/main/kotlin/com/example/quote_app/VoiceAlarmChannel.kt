@@ -11,6 +11,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 object VoiceAlarmChannel {
+  private val wakeupIo = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
   private const val CHANNEL = "com.example.quote_app/voice_alarm"
 
   @JvmStatic
@@ -18,6 +20,50 @@ object VoiceAlarmChannel {
     MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
       try {
         when (call.method) {
+          "getAiWakeupSettings" -> result.success(VoiceAlarmWakeupStore.publicSettings(context))
+          "refreshAiWakeupHistory" -> wakeupIo.execute {
+            try {
+              val day = VoiceAlarmWakeupStore.fetchDay(context, requireHistorySaved = true)
+              main.post { result.success(mapOf("date" to day.date, "tasks" to day.tasks.size, "saved" to day.historyItems.size)) }
+            } catch (_: Exception) {
+              main.post { result.error("AI_WAKEUP_HISTORY_SYNC", "同步未完成，请检查 AI Wakeup 连接设置或本机存储", null) }
+            }
+          }
+          "getAiWakeupHistoryDates", "getAiWakeupHistory" -> {
+            val date = call.argument<String>("date")
+            wakeupIo.execute {
+              try {
+                val value = if (date == null) VoiceAlarmWakeupStore.historyDates(context) else VoiceAlarmWakeupStore.history(context, date)
+                main.post { result.success(value) }
+              } catch (_: Exception) {
+                main.post { result.error("AI_WAKEUP_HISTORY", "无法读取本机同步记录", null) }
+              }
+            }
+          }
+          "saveAiWakeupSettings", "testAiWakeupConnection" -> {
+            val base = call.argument<String>("baseUrl") ?: VoiceAlarmWakeupClient.DEFAULT_URL
+            val device = call.argument<String>("deviceToken") ?: ""
+            val service = call.argument<String>("serviceToken") ?: ""
+            val clear = call.argument<Boolean>("clear") == true
+            val test = call.method == "testAiWakeupConnection"
+            wakeupIo.execute {
+              try {
+                VoiceAlarmWakeupStore.update(context, base, device, service, clear)
+                val output = if (test) {
+                  val day = VoiceAlarmWakeupStore.fetchDay(context)
+                  val message = when {
+                    day.tasks.isNotEmpty() -> "连接成功，今日有 ${day.tasks.size} 条同步任务"
+                    day.reminder != null -> "连接成功，今日正式提醒已就绪"
+                    else -> "连接成功，今日暂无同步任务或播报内容"
+                  }
+                  mapOf("connected" to true, "date" to day.date, "message" to message)
+                } else VoiceAlarmWakeupStore.publicSettings(context)
+                main.post { result.success(output) }
+              } catch (_: Exception) {
+                main.post { result.error("AI_WAKEUP_CONNECTION", "连接未完成：请检查 HTTPS 地址、设备令牌和私有站点服务凭据，以及今日是否已有正式提醒", null) }
+              }
+            }
+          }
           "schedule" -> {
             val at = call.argument<Number>("atMs")?.toLong() ?: 0L
             val payload = call.argument<String>("payload") ?: "{}"
