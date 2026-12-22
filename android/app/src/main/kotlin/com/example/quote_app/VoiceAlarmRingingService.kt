@@ -38,18 +38,88 @@ class VoiceAlarmRingingService : Service() {
   }
 
   companion object {
-    // Activity 播报 AI 回复文字时置为 true（同进程共享，@Volatile 立即可见）。
-    // 服务在播放任何提醒语音（初次或周期复读）前会检查它，避免与 AI 回复同时出声。
-    @Volatile @JvmStatic var appReplySpeaking: Boolean = false
+    private val musicState = VoiceAlarmMusicState()
+    private val playbackReference = VoiceAlarmPlaybackReference()
+    @Volatile var outputEpoch = 0L
+      private set
+    @Volatile var spokenOutputEpoch = 0L
+      private set
+    @Volatile private var voiceOutput = false
+    @Volatile private var lastVoiceChangeAt = -1000L
+    @Volatile private var lastMusicChangeAt = -1000L
+    fun outputKind(): String = when {
+      voiceOutput -> "voice"
+      activeSignalPlayback -> "music"
+      hasRecentVoiceOutput() || android.os.SystemClock.elapsedRealtime() - lastMusicChangeAt < 120L -> "tail"
+      else -> "quiet"
+    }
+    fun hasRecentVoiceOutput(): Boolean = voiceOutput || voiceOutputTailMs() > 0L
+    fun iflytekCaptureOutput(): String {
+      val output = outputKind()
+      return if (output == "quiet" && android.os.SystemClock.elapsedRealtime() - lastMusicChangeAt < 260L) "tail" else output
+    }
+    fun voiceOutputTailMs(): Long = if (voiceOutput) 0L else
+      (550L - (android.os.SystemClock.elapsedRealtime() - lastVoiceChangeAt)).coerceAtLeast(0L)
+    private var service: VoiceAlarmRingingService? = null
+    fun isMusicIntroPending(): Boolean = service?.musicIntro != null
+    fun canPauseReminderForListening(): Boolean = service?.canPauseReminder() == true
+    fun pauseReminderForListening(): Boolean = service?.pauseReminder() == true
+    val reminderSpeaking: Boolean get() = musicState.speaking(VoiceAlarmMusicState.Speaker.REMINDER)
+    val appReplySpeaking: Boolean get() = musicState.speaking(VoiceAlarmMusicState.Speaker.ASSISTANT)
+    private val microphoneInUse: Boolean get() = musicState.speaking(VoiceAlarmMusicState.Speaker.LISTEN_REQUEST) ||
+      musicState.speaking(VoiceAlarmMusicState.Speaker.USER)
 
+    fun playbackTextSnapshot(): VoiceAlarmPlaybackReference.Snapshot =
+      playbackReference.snapshot(android.os.SystemClock.elapsedRealtime())
+
+    fun setSpeaking(speaker: VoiceAlarmMusicState.Speaker, owner: Any, active: Boolean, spokenText: String = "") {
+      if (speaker == VoiceAlarmMusicState.Speaker.REMINDER || speaker == VoiceAlarmMusicState.Speaker.ASSISTANT) {
+        playbackReference.update(speaker, owner, spokenText.takeIf { active }, android.os.SystemClock.elapsedRealtime())
+      }
+      if (musicState.setSpeaking(speaker, owner, active)) {
+        if (speaker == VoiceAlarmMusicState.Speaker.REMINDER || speaker == VoiceAlarmMusicState.Speaker.ASSISTANT) {
+          val audible = musicState.speaking(VoiceAlarmMusicState.Speaker.REMINDER) || appReplySpeaking
+          if (audible != voiceOutput) {
+            spokenOutputEpoch++
+            lastVoiceChangeAt = android.os.SystemClock.elapsedRealtime()
+            voiceOutput = audible
+            outputEpoch++
+          }
+        }
+        service?.applyMusicGain()
+        if (!active && (speaker == VoiceAlarmMusicState.Speaker.LISTEN_REQUEST ||
+            speaker == VoiceAlarmMusicState.Speaker.USER || speaker == VoiceAlarmMusicState.Speaker.ASSISTANT)) {
+          service?.schedulePausedReminder()
+        }
+      }
+    }
+
+    @Volatile var liveVoiceText: String? = null
+      private set
+    private const val ACTION_MUSIC = "com.example.quote_app.VOICE_ALARM_MUSIC"
+    const val ACTION_VOICE_PLAYBACK_ERROR = "com.example.quote_app.VOICE_ALARM_VOICE_PLAYBACK_ERROR"
+    @JvmStatic fun setBackgroundMusic(context: Context, enabled: Boolean) {
+      if (activePayload == null) return
+      context.startService(Intent(context, VoiceAlarmRingingService::class.java).apply {
+        action = ACTION_MUSIC; putExtra("enabled", enabled)
+      })
+    }
+    const val ACTION_ROUND_STATUS = "com.example.quote_app.VOICE_ALARM_ROUND_STATUS"
+    @Volatile var roundStatus: String = ""; private set
+    const val ACTION_DISMISSED = "com.example.quote_app.VOICE_ALARM_DISMISSED"
+    private const val ACTION_SET_VOLUMES = "com.example.quote_app.VOICE_ALARM_SET_VOLUMES"
+    @JvmStatic fun setPlaybackVolumes(context: Context, voice: Float, music: Float) {
+      if (activePayload == null) return
+      try { context.startService(Intent(context, VoiceAlarmRingingService::class.java).apply {
+        action = ACTION_SET_VOLUMES; putExtra("voice", voice); putExtra("music", music)
+      }) } catch (_: Exception) {}
+    }
     private const val ACTION_START = "com.example.quote_app.VOICE_ALARM_START"
     private const val ACTION_STOP = "com.example.quote_app.VOICE_ALARM_STOP"
     private const val ACTION_ENABLE_MICROPHONE = "com.example.quote_app.VOICE_ALARM_ENABLE_MICROPHONE"
     private const val ACTION_POSTPONE_VOICE_REPLAY = "com.example.quote_app.VOICE_ALARM_POSTPONE_VOICE_REPLAY"
-    private const val ACTION_DUCK_SIGNAL_FOR_LISTENING = "com.example.quote_app.VOICE_ALARM_DUCK_SIGNAL_FOR_LISTENING"
     private const val EXTRA_PAYLOAD = "payload"
     private const val EXTRA_POSTPONE_MS = "postponeMs"
-    private const val EXTRA_DUCK_MS = "duckMs"
     const val CHANNEL_ID = "voice_alarm_ringing_v5"
     private const val NOTIFICATION_ID = 974002
     private const val STATE_PREFS = "voice_alarm_ringing_state"
@@ -97,6 +167,8 @@ class VoiceAlarmRingingService : Service() {
       // is safe and prevents stale activePayload from re-opening the full-screen
       // alarm after the user has dismissed it.
       clearActivePayload(context)
+      activeSignalPlayback = false
+      context.sendBroadcast(Intent(ACTION_DISMISSED).setPackage(context.packageName))
       try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID) } catch (_: Throwable) {}
       val intent = Intent(context, VoiceAlarmRingingService::class.java).apply { action = ACTION_STOP }
       try { context.startService(intent) } catch (_: Throwable) {}
@@ -153,6 +225,9 @@ class VoiceAlarmRingingService : Service() {
 
     @JvmStatic
     fun currentVoicePlaybackState(context: Context): Pair<Boolean, String> {
+      // Service state, not guessed duration, is authoritative for a long prompt.
+      liveVoiceText?.let { return true to it }
+      if (activePayload != null) return false to ""
       for (storageContext in stateContexts(context)) {
         try {
           val prefs = storageContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
@@ -197,21 +272,12 @@ class VoiceAlarmRingingService : Service() {
     }
 
     @JvmStatic
-    fun postponeVoiceReplay(context: Context, postponeMs: Long) {
+    fun postponeVoiceReplay(context: Context, postponeMs: Long, interrupt: Boolean = false) {
       try {
         context.startService(Intent(context, VoiceAlarmRingingService::class.java).apply {
           action = ACTION_POSTPONE_VOICE_REPLAY
           putExtra(EXTRA_POSTPONE_MS, postponeMs)
-        })
-      } catch (_: Throwable) {}
-    }
-
-    @JvmStatic
-    fun duckSignalForVoiceListening(context: Context, durationMs: Long) {
-      try {
-        context.startService(Intent(context, VoiceAlarmRingingService::class.java).apply {
-          action = ACTION_DUCK_SIGNAL_FOR_LISTENING
-          putExtra(EXTRA_DUCK_MS, durationMs)
+          putExtra("interrupt", interrupt)
         })
       } catch (_: Throwable) {}
     }
@@ -247,32 +313,56 @@ class VoiceAlarmRingingService : Service() {
     }
   }
 
+  private val voiceQueue = VoiceAlarmPlaybackQueue()
+  private var voiceChunkWatchdog: Runnable? = null
+  private val failedVoiceFiles = mutableSetOf<String>()
+  private val wakeupGate = VoiceAlarmReplyGate()
+  private var wakeSession: VoiceAlarmWakeSession? = null
+  private var historyLoading = false
+  private var historyReplay: VoiceAlarmHistoryReplay? = null
+  private var roundBusy = false
+  @Volatile private var roundClient: VoiceAlarmAiClient? = null
+  private var readyRoundRunnable: Runnable? = null
+  private val ttsInitGate = VoiceAlarmReplyGate()
+  private var stopping = false
+  private var currentVoiceVolume = 1f
   private var voicePlayer: MediaPlayer? = null
   private var musicPlayer: MediaPlayer? = null
   private var alarmSignalPlaybackActive = false
   private var alarmTts: TextToSpeech? = null
+  private var retriedTtsInitialization = false
   private var alarmTtsReady = false
+  private var alarmTtsSequence = 0L
+  @Volatile private var alarmTtsPrefix = ""
+  @Volatile private var alarmTtsLastId = ""
   private var pendingAlarmTts: Pair<String, Float>? = null
   private var vibrator: Vibrator? = null
   private var wakeLock: PowerManager.WakeLock? = null
-  private var originalAlarmVolume: Int? = null
-  private var originalVolumeStream: Int = AudioManager.STREAM_ALARM
-  private var originalVoiceCallVolume: Int? = null
   private var headsetPlaybackModeActive = false
+  private var musicPrepared = false
+  private var lastMusicGain: Float? = null
   private var currentMusicVolume = 0.4f
-  private var musicRestoreRunnable: Runnable? = null
   private val replayHandler = Handler(Looper.getMainLooper())
+  private var musicIntro: VoiceAlarmMusicIntro? = null
+  private val checkMusicIntro = Runnable { applyMusicGain() }
   private var replayRunnable: Runnable? = null
   private var currentPayload: String = "{}"
   private var currentVoiceText: String = ""
   private var voiceReplayBlockedUntil = 0L
   private var alarmVoicePlaybackActive = false
+  private var reminderPausedForListening = false
+  private var reminderOfferedQuietWindow = false
+  private val resumePausedReminder = Runnable { resumeReminder() }
   private var audioFocusRequest: Any? = null
   private var audioDeviceCallback: AudioDeviceCallback? = null
 
   private fun hasActiveSignalsFor(payload: String): Boolean {
-    if (currentPayload != payload) return false
-    return musicPlayer != null || voicePlayer != null || alarmTts != null || vibrator != null
+    return alarmSignalPlaybackActive && activePayload == payload
+  }
+
+  override fun onCreate() {
+    super.onCreate()
+    service = this
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -280,9 +370,42 @@ class VoiceAlarmRingingService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     logVoice("onStartCommand", "service command", mapOf("action" to (intent?.action ?: ""), "startId" to startId))
     if (intent?.action == ACTION_STOP) {
+      stopping = true
+      wakeupGate.next()
       clearActivePayload(this)
+      stopSignals()
       stopSelf()
       return START_NOT_STICKY
+    }
+    if (intent?.action == ACTION_MUSIC) {
+      if (activePayload == null) { stopSelf(startId); return START_NOT_STICKY }
+      musicState.choose(intent.getBooleanExtra("enabled", false))
+      if (musicState.enabled && musicPlayer == null) {
+        val data = JSONObject(currentPayload)
+        val path = randomExistingPath(data, "musicPaths", "musicPath")
+        val uri = if (path.isNotBlank()) Uri.fromFile(File(path)) else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        if (uri != null) musicPlayer = createPlayer(uri, true, currentMusicVolume)
+      }
+      applyMusicGain()
+      if (musicPrepared) {
+        try { if (musicState.enabled) musicPlayer?.start() else musicPlayer?.pause() } catch (_: Exception) {}
+      }
+      applyMusicGain()
+      return START_STICKY
+    }
+    if (intent?.action == ACTION_SET_VOLUMES) {
+      if (activePayload == null) { stopSelf(startId); return START_NOT_STICKY }
+      val previousVoiceVolume = currentVoiceVolume
+      currentVoiceVolume = intent.getFloatExtra("voice", currentVoiceVolume).coerceIn(0f, 1f)
+      currentMusicVolume = intent.getFloatExtra("music", currentMusicVolume).coerceIn(0f, 1f)
+      val data = try { JSONObject(currentPayload) } catch (_: Exception) { JSONObject() }
+      data.put("voiceVolume", currentVoiceVolume).put("musicVolume", currentMusicVolume)
+      currentPayload = data.toString()
+      try { voicePlayer?.setVolume(currentVoiceVolume, currentVoiceVolume) } catch (_: Exception) {}
+      applyMusicGain()
+      // Apply gain by replaying only the unacknowledged chunk, retaining the rest.
+      if (currentVoiceVolume != previousVoiceVolume && alarmVoicePlaybackActive && voicePlayer == null && !appReplySpeaking) resumeAlarmChunk()
+      return START_STICKY
     }
     if (intent?.action == ACTION_ENABLE_MICROPHONE) {
       val payload = activePayload ?: readActivePayload(this)
@@ -294,20 +417,16 @@ class VoiceAlarmRingingService : Service() {
       return START_STICKY
     }
     if (intent?.action == ACTION_POSTPONE_VOICE_REPLAY) {
-      postponeVoiceReplay(intent.getLongExtra(EXTRA_POSTPONE_MS, 15_000L))
-      return START_STICKY
-    }
-    if (intent?.action == ACTION_DUCK_SIGNAL_FOR_LISTENING) {
-      duckSignalForVoiceListening(intent.getLongExtra(EXTRA_DUCK_MS, 12_000L))
+      postponeVoiceReplay(intent.getLongExtra(EXTRA_POSTPONE_MS, 15_000L), intent.getBooleanExtra("interrupt", false))
       return START_STICKY
     }
     val payload = intent?.getStringExtra(EXTRA_PAYLOAD) ?: activePayload ?: readActivePayload(this) ?: "{}"
     val alreadyRingingSamePayload = hasActiveSignalsFor(payload)
     logVoice("start", "alarm service starting", mapOf("alreadyRingingSamePayload" to alreadyRingingSamePayload, "textLen" to (try { JSONObject(payload).optString("text", "").length } catch (_: Throwable) { 0 })))
+    stopping = false
     persistActivePayload(this, payload)
     startForegroundAlarm(payload)
     acquireWakeLock()
-    currentPayload = payload
     if (intent?.getBooleanExtra("fromAlarmFire", false) == true) {
       // Direct foreground-service fallback can be the only path that survives on
       // aggressive OEM ROMs.  Make it self-contained by scheduling the next daily
@@ -316,12 +435,14 @@ class VoiceAlarmRingingService : Service() {
       try { VoiceAlarmScheduler.scheduleNextDaily(this, payload) } catch (_: Throwable) {}
     }
     if (!alreadyRingingSamePayload) {
+      currentPayload = payload
       startSignals(payload)
     }
     return START_STICKY
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
+    if (stopping || activePayload == null) { super.onTaskRemoved(rootIntent); return }
     // Some launchers call this when the user swipes the full-screen alarm task
     // away.  The service is declared stopWithTask=false, but re-post the
     // foreground alarm notification and keep the audio/vibration alive as an
@@ -332,16 +453,16 @@ class VoiceAlarmRingingService : Service() {
   }
 
   override fun onDestroy() {
+    stopping = true
+    wakeupGate.next()
     activePayload = null
     stopSignals()
     replayRunnable?.let { replayHandler.removeCallbacks(it) }
     replayRunnable = null
-    musicRestoreRunnable?.let { replayHandler.removeCallbacks(it) }
-    musicRestoreRunnable = null
     try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
     wakeLock = null
-    restoreAlarmVolume()
     unregisterHeadsetRouteCallback()
+    if (service === this) service = null
     super.onDestroy()
   }
 
@@ -409,7 +530,20 @@ class VoiceAlarmRingingService : Service() {
     // player/TTS engine/audio-focus request is (re)created, so rebuild playback from scratch
     // with the attributes that match the new state instead of trying to hot-swap them.
     logVoice("audioRoute.modeChanged", "headset presence changed mid-ring; rebuilding playback with matching audio attributes", mapOf("headsetNow" to headsetNow))
-    startSignals(currentPayload)
+    if (wakeSession == null && historyReplay == null && !historyLoading && musicIntro == null && !reminderPausedForListening) {
+      startSignals(currentPayload, withMusicIntro = false)
+      return
+    }
+    headsetPlaybackModeActive = headsetNow
+    requestAlarmAudioFocus()
+    try { alarmTts?.setAudioAttributes(AudioAttributes.Builder().setUsage(playbackUsage()).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()) } catch (_: Throwable) {}
+    if (!reminderPausedForListening && voiceQueue.pending && (historyReplay == null || voiceChunkWatchdog != null)) resumeAlarmChunk()
+    val data = latestVoiceReplayPayload(JSONObject())
+    val musicPath = randomExistingPath(data, "musicPaths", "musicPath")
+    val uri = if (musicPath.isNotBlank()) Uri.fromFile(File(musicPath)) else if (data.optBoolean("systemMusic", true)) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) else null
+    try { musicPlayer?.release() } catch (_: Throwable) {}
+    musicPlayer = uri?.let { createPlayer(it, true, musicState.gain(currentMusicVolume)) }
+    applyMusicGain()
   }
 
   private fun startForegroundAlarm(payload: String, openActivity: Boolean = true) {
@@ -514,19 +648,28 @@ class VoiceAlarmRingingService : Service() {
   }
 
   private fun notifyVoicePlaybackStart() {
+    if (stopping || !alarmSignalPlaybackActive || activePayload == null) return
     if (alarmVoicePlaybackActive) return
     alarmVoicePlaybackActive = true
+    setSpeaking(VoiceAlarmMusicState.Speaker.REMINDER, this, true, currentVoiceText)
+    wakeSession?.markPlayback("已开始播报")
+    liveVoiceText = currentVoiceText
     persistVoicePlaybackState(this, true, currentVoiceText)
     logVoice("voicePlayback.start", "voice prompt playback started", mapOf("textLen" to currentVoiceText.length))
     sendBroadcast(Intent(ACTION_VOICE_PLAYBACK_START).setPackage(packageName).putExtra("text", currentVoiceText))
   }
 
-  private fun notifyVoicePlaybackEnd() {
+  private fun notifyVoicePlaybackEnd(completed: Boolean = false) {
+    setSpeaking(VoiceAlarmMusicState.Speaker.REMINDER, this, false)
     if (!alarmVoicePlaybackActive) return
+    try { vibrator?.cancel() } catch (_: Throwable) {}
     alarmVoicePlaybackActive = false
+    liveVoiceText = null
     persistVoicePlaybackState(this, false, currentVoiceText)
     logVoice("voicePlayback.end", "voice prompt playback ended", mapOf("textLen" to currentVoiceText.length))
-    sendBroadcast(Intent(ACTION_VOICE_PLAYBACK_END).setPackage(packageName).putExtra("text", currentVoiceText))
+    sendBroadcast(Intent(ACTION_VOICE_PLAYBACK_END).setPackage(packageName)
+      .putExtra("text", currentVoiceText).putExtra("completed", completed)
+      .putExtra("offerFollowUp", historyReplay?.current == null))
   }
 
   private fun randomExistingPath(data: JSONObject, listKey: String, legacyKey: String): String {
@@ -543,17 +686,21 @@ class VoiceAlarmRingingService : Service() {
     return values.distinct().let { if (it.isEmpty()) "" else it[Random.nextInt(it.size)] }
   }
 
-  private fun startSignals(payload: String) {
+  private fun startSignals(payload: String, withMusicIntro: Boolean = true) {
     stopSignals()
+    if (withMusicIntro) {
+      voiceReplayBlockedUntil = 0L
+      musicState.choose(true)
+    }
+    lastMusicGain = null
     val data = try { JSONObject(payload) } catch (_: Throwable) { JSONObject() }
     alarmSignalPlaybackActive = true
-    activeSignalPlayback = true
+    activeSignalPlayback = false
     headsetPlaybackModeActive = headsetOutputConnected()
     registerHeadsetRouteCallback()
-    sendBroadcast(Intent(ACTION_SIGNAL_PLAYBACK_START).setPackage(packageName).putExtra("hasMusic", data.optBoolean("systemMusic", true) || data.optString("musicPath", "").isNotBlank() || data.optJSONArray("musicPaths")?.length()?.let { it > 0 } == true))
     logVoice("signals.start", "starting alarm signals", mapOf("hasVoicePath" to data.optString("voicePath", "").isNotBlank(), "textLen" to data.optString("text", "").length, "systemMusic" to data.optBoolean("systemMusic", true), "vibrate" to data.optBoolean("vibrate", true)))
     requestAlarmAudioFocus()
-    ensureAudibleAlarmVolume()
+    // Respect manually selected system alarm/media volume; never raise it behind the user.
     if (data.optBoolean("vibrate", true)) {
       vibrator = if (Build.VERSION.SDK_INT >= 31) {
         (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
@@ -584,10 +731,145 @@ class VoiceAlarmRingingService : Service() {
         ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
       if (alarmUri != null) musicPlayer = createPlayer(alarmUri, true, currentMusicVolume)
     }
-    if (hasVoicePrompt(data)) {
-      playVoiceOnce(data)
-      scheduleVoiceReplay(data)
+    currentVoiceVolume = data.optDouble("voiceVolume", 1.0).toFloat().coerceIn(0f, 1f)
+    val introSeconds = if (withMusicIntro) data.optInt("musicIntroSeconds", 5).coerceIn(0, 60) else 0
+    if (introSeconds > 0 && musicPlayer != null && currentMusicVolume > 0f) {
+      musicIntro = VoiceAlarmMusicIntro(introSeconds * 1000L)
+      reportRoundStatus("背景音乐前奏 · $introSeconds 秒")
+      applyMusicGain()
+    } else {
+      startInitialVoice(data)
     }
+  }
+
+  private fun startInitialVoice(data: JSONObject) {
+    val date = data.optString("historyReplayDate")
+    if (date.isNotBlank()) {
+      loadHistoryReplay(date, data)
+    } else {
+      startOriginalVoice(data)
+    }
+  }
+
+  private fun startOriginalVoice(data: JSONObject) {
+    val adaptive = data.optBoolean("adaptiveWakeupEnabled", data.optString("mode") != "night")
+    if (adaptive || data.optBoolean("aiWakeupEnabled", false)) {
+      wakeSession = VoiceAlarmWakeSession(data.optString("text"), adaptive)
+      requestWakeRound(data)
+    } else if (hasVoicePrompt(data)) {
+      if (appReplySpeaking || microphoneInUse || voiceReplayBlockedUntil > System.currentTimeMillis()) {
+        scheduleVoiceReplay(data, startDelayMs = 0)
+      } else {
+        playVoiceOnce(data)
+        scheduleVoiceReplay(data)
+      }
+    }
+  }
+
+  private fun loadHistoryReplay(date: String, data: JSONObject) {
+    historyLoading = true
+    val token = wakeupGate.next()
+    Thread {
+      val tasks = runCatching { VoiceAlarmWakeupStore.historyTasks(this, date) }.getOrDefault(emptyList())
+      replayHandler.post {
+        if (!wakeupGate.isCurrent(token) || stopping || activePayload == null) return@post
+        historyLoading = false
+        if (tasks.isEmpty()) {
+          reportRoundStatus("所选日期的本机任务不可用，已使用原闹钟内容。")
+          startOriginalVoice(data)
+          return@post
+        }
+        historyReplay = VoiceAlarmHistoryReplay(tasks)
+        if (appReplySpeaking || microphoneInUse || voiceReplayBlockedUntil > System.currentTimeMillis()) {
+          scheduleVoiceReplay(data, startDelayMs = 0)
+        } else {
+          playHistoryTask()
+        }
+      }
+    }.apply { name = "voice-alarm-history"; isDaemon = true }.start()
+  }
+
+  private fun playHistoryTask() {
+    val replay = historyReplay ?: return
+    val task = replay.current ?: return
+    val label = listOf(task.scheduledTime, task.title).filter(String::isNotBlank).joinToString(" ")
+    reportRoundStatus("${task.date} · 任务 ${replay.completed + 1}/${replay.total} $label".trimEnd())
+    if (voiceQueue.pending) resumeAlarmChunk() else speakAlarmTextOnce(task.text, currentVoiceVolume)
+  }
+
+  private fun reportRoundStatus(value: String) {
+    roundStatus = value
+    sendBroadcast(Intent(ACTION_ROUND_STATUS).setPackage(packageName).putExtra("status", value))
+  }
+
+  private fun requestWakeRound(data: JSONObject) {
+    val session = wakeSession ?: return
+    if (roundBusy || !session.active || stopping || activePayload == null) return
+    roundBusy = true
+    val token = wakeupGate.next()
+    val client = VoiceAlarmAiClient()
+    roundClient = client
+    reportRoundStatus("正在准备第 ${session.nextNumber} 轮起床提醒…")
+    Thread {
+      val adaptive = data.optBoolean("adaptiveWakeupEnabled", data.optString("mode") != "night")
+      val useRemote = data.optBoolean("aiWakeupEnabled", false)
+      val date = VoiceAlarmWakeupClient.beijingDate()
+      if (useRemote && session.needsRemote(date, android.os.SystemClock.elapsedRealtime())) {
+        try {
+          val day = VoiceAlarmWakeupStore.fetchDay(this, date = date, preferCachedTasks = true)
+          session.rememberRemote(date, android.os.SystemClock.elapsedRealtime(), day)
+        } catch (failure: Exception) {
+          session.rememberRemote(date, android.os.SystemClock.elapsedRealtime(), null, keepOnNetworkError = failure is java.io.IOException)
+        }
+      }
+      val afterTasks = useRemote && session.shouldFollowUpOnTasks(date)
+      val goals = if (adaptive || afterTasks) VoiceAlarmGoalReader.read(this) else emptyList()
+      val prepared = (if (useRemote) session.remoteForRound(date) else null) ?: if (!adaptive && !afterTasks) {
+        VoiceAlarmWakeSession.Prepared(data.optString("text"), "original")
+      } else try {
+        val cfg = data.optJSONObject("aiConfig") ?: JSONObject()
+        val result = session.prepare(goals, null) { messages -> client.request(cfg, messages, false).text }
+        if (afterTasks) result.copy(source = "ai_task_followup") else result
+      } catch (_: Exception) {
+        val ideas = listOf("先不要求自己精神饱满。现在坐起，把双脚放到地上。", "你仍然可以选择从很小的一步开始：离开枕头，坐到床边。", "把今天的决定落到一个动作：站起来，走向水杯。")
+        VoiceAlarmWakeSession.Prepared(ideas[(session.nextNumber - 1) % ideas.size], "local_fallback")
+      }
+      replayHandler.post {
+        if (!wakeupGate.isCurrent(token) || !session.active || stopping || activePayload == null) return@post
+        roundClient = null
+        // A late model response must not talk over an ongoing user conversation.
+        readyRoundRunnable = object : Runnable {
+          override fun run() {
+            if (!wakeupGate.isCurrent(token) || !session.active || stopping || activePayload == null) return
+            val remaining = voiceReplayBlockedUntil - System.currentTimeMillis()
+            if (appReplySpeaking || microphoneInUse || alarmVoicePlaybackActive || voiceChunkWatchdog != null ||
+                reminderPausedForListening || remaining > 0) {
+              replayHandler.postDelayed(this, if (remaining > 0) remaining else 500L); return
+            }
+            readyRoundRunnable = null; roundBusy = false
+            if (useRemote && date != VoiceAlarmWakeupClient.beijingDate()) {
+              requestWakeRound(data)
+              return
+            }
+            val round = session.accept(prepared.motivation, goals, prepared.source, prepared.task)
+            val latest = latestVoiceReplayPayload(data).put("text", round.body)
+            if (prepared.source != "original") latest.put("voicePath", "")
+            val status = when (prepared.source) {
+              "ai_wakeup_task" -> prepared.task?.let { listOf(it.scheduledTime, it.title).filter(String::isNotBlank).joinToString(" ") }.orEmpty()
+              "ai_wakeup" -> "AI Wakeup 当日原文"
+              "ai_task_followup" -> "AI 延续同步任务"
+              "ai" -> "AI 调整起床策略"
+              "local_fallback" -> "本地动作提示"
+              else -> ""
+            }
+            if (status.isNotBlank()) reportRoundStatus("第 ${round.number} 轮 · $status")
+            if (hasVoicePrompt(latest)) playVoiceOnce(latest)
+            scheduleVoiceReplay(data)
+          }
+        }
+        readyRoundRunnable!!.run()
+      }
+    }.apply { name = "voice-wake-round"; isDaemon = true }.start()
   }
 
   private fun hasVoicePrompt(data: JSONObject): Boolean {
@@ -596,15 +878,22 @@ class VoiceAlarmRingingService : Service() {
   }
 
   private fun playVoiceOnce(data: JSONObject) {
+    if (reminderPausedForListening) return
+    if (voiceQueue.pending && voiceQueue.fullText == data.optString("text", "").trim()) {
+      resumeAlarmChunk(); return
+    }
     currentVoiceText = data.optString("text", "").trim()
+    reminderOfferedQuietWindow = false
     val voicePath = data.optString("voicePath", "")
+    val voiceFile = File(voicePath)
     logVoice("voice.playOnce", "playing voice prompt", mapOf("hasVoicePath" to voicePath.isNotBlank(), "textLen" to data.optString("text", "").length))
-    val volume = data.optDouble("voiceVolume", 1.0).toFloat().coerceIn(0f, 1f)
-    if (voicePath.isNotBlank() && File(voicePath).isFile) {
+    val volume = data.optDouble("voiceVolume", currentVoiceVolume.toDouble()).toFloat().coerceIn(0f, 1f)
+    if (voicePath.isNotBlank() && voiceFile.absolutePath !in failedVoiceFiles && voiceFile.isFile) {
       try { voicePlayer?.stop() } catch (_: Throwable) {}
       try { voicePlayer?.release() } catch (_: Throwable) {}
-      voicePlayer = createPlayer(Uri.fromFile(File(voicePath)), false, volume = volume, notifyVoice = true)
+      voicePlayer = createPlayer(Uri.fromFile(voiceFile), false, volume = volume, notifyVoice = true)
       if (voicePlayer != null) return
+      failedVoiceFiles.add(voiceFile.absolutePath)
       // Corrupt/inaccessible custom voice file should not make the alarm silent.
       // Fall through to platform TTS using the saved alarm text.
     }
@@ -616,9 +905,13 @@ class VoiceAlarmRingingService : Service() {
   }
 
   private fun speakAlarmTextOnce(text: String, volume: Float) {
+    if (stopping || !alarmSignalPlaybackActive || activePayload == null) return
+    val previousPlayer = voicePlayer
+    voicePlayer = null
+    runCatching { previousPlayer?.release() }
     val cleanText = text.trim().ifBlank { "语音闹钟时间到了" }
     currentVoiceText = cleanText
-    logVoice("voice.tts.speak", "platform alarm TTS requested", mapOf("textLen" to cleanText.length, "volume" to volume))
+    reminderOfferedQuietWindow = false
     if (alarmTtsReady && alarmTts != null) {
       // Re-apply attributes on every utterance (not just at engine construction time) so a
       // headset plugged/unplugged since the engine was created is reflected on this replay.
@@ -630,67 +923,121 @@ class VoiceAlarmRingingService : Service() {
             .build(),
         )
       } catch (_: Throwable) {}
-      val utteranceId = "alarm_tts_${System.currentTimeMillis()}"
-      val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume.coerceIn(0f, 1f)) }
-      try {
-        val result = alarmTts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-        if (result == null || result == TextToSpeech.ERROR) notifyVoicePlaybackEnd()
-      } catch (_: Throwable) {
-        notifyVoicePlaybackEnd()
-      }
+      voiceQueue.start(cleanText, minOf(180, TextToSpeech.getMaxSpeechInputLength()))
+      playAlarmChunk()
       return
     }
     pendingAlarmTts = cleanText to volume
     if (alarmTts != null) return
+    val initToken = ttsInitGate.next()
     alarmTts = TextToSpeech(this) { status ->
-      if (status == TextToSpeech.SUCCESS) {
-        alarmTtsReady = true
-        try { alarmTts?.language = Locale.CHINA } catch (_: Throwable) {}
-        if (Build.VERSION.SDK_INT >= 21) {
-          try {
-            alarmTts?.setAudioAttributes(
-              AudioAttributes.Builder()
-                .setUsage(playbackUsage())
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build(),
-            )
-          } catch (_: Throwable) {}
-        }
-        alarmTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-          override fun onStart(utteranceId: String?) {
-            logVoice("voice.tts.onStart", "alarm TTS started", mapOf("utteranceId" to (utteranceId ?: "")))
-            notifyVoicePlaybackStart()
-          }
-          override fun onDone(utteranceId: String?) {
-            logVoice("voice.tts.onDone", "alarm TTS completed", mapOf("utteranceId" to (utteranceId ?: "")))
-            notifyVoicePlaybackEnd()
-          }
-          @Deprecated("Deprecated in Java")
-          override fun onError(utteranceId: String?) {
-            logVoice("voice.tts.onError", "alarm TTS error", mapOf("utteranceId" to (utteranceId ?: "")))
-            notifyVoicePlaybackEnd()
-          }
-          override fun onError(utteranceId: String?, errorCode: Int) {
-            logVoice("voice.tts.onError", "alarm TTS error", mapOf("utteranceId" to (utteranceId ?: ""), "errorCode" to errorCode))
-            notifyVoicePlaybackEnd()
-          }
-        })
-        val pending = pendingAlarmTts
-        pendingAlarmTts = null
-        if (pending != null) {
-          Handler(Looper.getMainLooper()).post { speakAlarmTextOnce(pending.first, pending.second) }
-        }
-      } else {
-        alarmTtsReady = false
-        pendingAlarmTts = null
-        try { alarmTts?.shutdown() } catch (_: Throwable) {}
-        alarmTts = null
-        notifyVoicePlaybackEnd()
+      replayHandler.post { onAlarmTtsInitialized(initToken, status) }
+    }
+    replayHandler.postDelayed({
+      if (ttsInitGate.isCurrent(initToken) && !alarmTtsReady) failAlarmTtsInitialization()
+    }, 12_000L)
+  }
+
+  private fun onAlarmTtsInitialized(token: Long, status: Int) {
+    if (!ttsInitGate.isCurrent(token) || stopping || !alarmSignalPlaybackActive) return
+    val language = if (status == TextToSpeech.SUCCESS) alarmTts?.selectAlarmChineseVoice() else null
+    if (language == null || language < TextToSpeech.LANG_AVAILABLE) {
+      failAlarmTtsInitialization()
+      return
+    }
+    alarmTtsReady = true
+    retriedTtsInitialization = false
+    alarmTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+      override fun onStart(utteranceId: String?) { replayHandler.post {
+        if (utteranceId == voiceQueue.current?.id) notifyVoicePlaybackStart()
+      } }
+      override fun onDone(utteranceId: String?) { replayHandler.post { onAlarmChunkDone(utteranceId) } }
+      @Deprecated("Deprecated in Java")
+      override fun onError(utteranceId: String?) { replayHandler.post { failAlarmChunk(utteranceId) } }
+      override fun onError(utteranceId: String?, errorCode: Int) { replayHandler.post { failAlarmChunk(utteranceId) } }
+    })
+    val pending = pendingAlarmTts
+    pendingAlarmTts = null
+    if (pending != null) speakAlarmTextOnce(pending.first, currentVoiceVolume)
+  }
+
+  private fun onAlarmChunkDone(utteranceId: String?) {
+    if (!voiceQueue.done(utteranceId)) return
+    if (voiceQueue.pending) {
+      playAlarmChunk()
+      return
+    }
+    voiceChunkWatchdog?.let { replayHandler.removeCallbacks(it) }
+    voiceChunkWatchdog = null
+    wakeSession?.markPlayback("完整播报完成", completed = true)
+    val replay = historyReplay
+    replay?.completeTask()
+    notifyVoicePlaybackEnd(completed = true)
+    if (replay != null) {
+      if (replay.current != null) scheduleVoiceReplay(latestVoiceReplayPayload(JSONObject()))
+      else reportRoundStatus("已完整播报所选日期的 ${replay.total} 项任务。")
+    }
+  }
+
+  private fun failAlarmTtsInitialization() {
+    val pending = pendingAlarmTts
+    ttsInitGate.next()
+    alarmTtsReady = false
+    pendingAlarmTts = null
+    try { alarmTts?.shutdown() } catch (_: Throwable) {}
+    alarmTts = null
+    notifyVoicePlaybackEnd()
+    if (pending != null && !retriedTtsInitialization && !stopping && !reminderPausedForListening) {
+      retriedTtsInitialization = true
+      speakAlarmTextOnce(pending.first, currentVoiceVolume)
+      return
+    }
+    if (pending != null) sendBroadcast(Intent(ACTION_VOICE_PLAYBACK_ERROR).setPackage(packageName))
+    if (historyReplay?.current != null) {
+      reportRoundStatus("语音引擎未就绪，稍后重试当前任务。")
+      scheduleVoiceReplay(latestVoiceReplayPayload(JSONObject()))
+    }
+  }
+
+  private fun resumeAlarmChunk() {
+    voiceQueue.resume()
+    try { alarmTts?.stop() } catch (_: Throwable) {}
+    playAlarmChunk()
+  }
+
+  private fun playAlarmChunk() {
+    val item = voiceQueue.current ?: return
+    if (stopping || activePayload == null || reminderPausedForListening) return
+    val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, currentVoiceVolume) }
+    voiceChunkWatchdog?.let { replayHandler.removeCallbacks(it) }
+    voiceChunkWatchdog = Runnable { failAlarmChunk(item.id) }
+    replayHandler.postDelayed(voiceChunkWatchdog!!, 15_000L + item.text.length * 800L)
+    setSpeaking(VoiceAlarmMusicState.Speaker.REMINDER, this, true, currentVoiceText)
+    logVoice("voice.tts.speak", "submitting alarm chunk to platform TTS",
+      mapOf("textLen" to item.text.length, "volume" to currentVoiceVolume, "id" to item.id))
+    val result = try { alarmTts?.speak(item.text, TextToSpeech.QUEUE_FLUSH, params, item.id) } catch (_: Throwable) { TextToSpeech.ERROR }
+    if (result == null || result == TextToSpeech.ERROR) failAlarmChunk(item.id)
+  }
+
+  private fun failAlarmChunk(id: String?) {
+    if (id == null || id != voiceQueue.current?.id) return
+    voiceChunkWatchdog?.let { replayHandler.removeCallbacks(it) }; voiceChunkWatchdog = null
+    if (voiceQueue.retry(id) != null) {
+      val retryId = voiceQueue.current?.id
+      replayHandler.postDelayed({ if (!stopping && voiceQueue.current?.id == retryId) playAlarmChunk() }, 500L)
+    } else {
+      voiceQueue.resume()
+      wakeSession?.markPlayback("语音引擎失败，未播完")
+      notifyVoicePlaybackEnd()
+      sendBroadcast(Intent(ACTION_VOICE_PLAYBACK_ERROR).setPackage(packageName))
+      if (historyReplay?.current != null) {
+        try { alarmTts?.stop() } catch (_: Throwable) {}
+        scheduleVoiceReplay(latestVoiceReplayPayload(JSONObject()))
       }
     }
   }
 
-  private fun scheduleVoiceReplay(initialData: JSONObject) {
+  private fun scheduleVoiceReplay(initialData: JSONObject, startDelayMs: Long? = null) {
     replayRunnable?.let { replayHandler.removeCallbacks(it) }
     val fallbackData = initialData
     val seconds = initialData.optInt("replayIntervalSeconds", 60).coerceIn(15, 3600)
@@ -703,72 +1050,156 @@ class VoiceAlarmRingingService : Service() {
       }
       // AI 回复正在播报时，不要让提醒语音（早上好…/晚上好…）同时响起；
       // 稍后再查，等这条 AI 回复播完再复读。
-      if (appReplySpeaking) {
+      if (appReplySpeaking || microphoneInUse || alarmVoicePlaybackActive || voiceChunkWatchdog != null ||
+          reminderPausedForListening || pendingAlarmTts != null) {
         replayHandler.postDelayed(replayRunnable!!, 1500L)
         return@Runnable
       }
-      playVoiceOnce(latest)
-      scheduleVoiceReplay(latest)
+      if (historyReplay != null) {
+        replayRunnable = null
+        playHistoryTask()
+      } else if (wakeSession != null && voiceQueue.pending) {
+        resumeAlarmChunk(); scheduleVoiceReplay(latest)
+      } else if (wakeSession != null) {
+        requestWakeRound(latest)
+      } else {
+        playVoiceOnce(latest)
+        scheduleVoiceReplay(latest)
+      }
     }
-    replayHandler.postDelayed(replayRunnable!!, seconds * 1000L)
+    replayHandler.postDelayed(replayRunnable!!, startDelayMs ?: seconds * 1000L)
   }
 
   private fun latestVoiceReplayPayload(fallbackData: JSONObject): JSONObject {
     return try { JSONObject(currentPayload) } catch (_: Throwable) { fallbackData }
   }
 
-  private fun postponeVoiceReplay(postponeMs: Long) {
+  private fun canPauseReminder(): Boolean = alarmVoicePlaybackActive && !appReplySpeaking &&
+    !reminderOfferedQuietWindow && !stopping && activePayload != null
+
+  private fun pauseReminder(): Boolean {
+    if (!canPauseReminder()) return false
+    val player = voicePlayer
+    if (player != null) {
+      if (runCatching { player.pause() }.isFailure) return false
+    } else {
+      if (!voiceQueue.pending) return false
+      if (runCatching { alarmTts?.stop() }.getOrNull() != TextToSpeech.SUCCESS) return false
+      // Invalidate the callback for the interrupted chunk. The queue still owns every unread character.
+      voiceQueue.resume()
+      voiceChunkWatchdog?.let { replayHandler.removeCallbacks(it) }
+      voiceChunkWatchdog = null
+    }
+    reminderPausedForListening = true
+    reminderOfferedQuietWindow = true
+    notifyVoicePlaybackEnd()
+    // The detector may reject the phrase. Resume the same queued reminder in that case.
+    replayHandler.removeCallbacks(resumePausedReminder)
+    replayHandler.postDelayed(resumePausedReminder, 2200L)
+    logVoice("voice.pauseForListening", "reminder paused for a clear microphone turn")
+    return true
+  }
+
+  private fun schedulePausedReminder() {
+    if (!reminderPausedForListening || microphoneInUse || appReplySpeaking || stopping) return
+    replayHandler.removeCallbacks(resumePausedReminder)
+    val wait = (voiceReplayBlockedUntil - System.currentTimeMillis()).coerceAtLeast(350L)
+    replayHandler.postDelayed(resumePausedReminder, wait)
+  }
+
+  private fun resumeReminder() {
+    if (!reminderPausedForListening || microphoneInUse || appReplySpeaking || stopping || activePayload == null) return
+    if (voiceReplayBlockedUntil > System.currentTimeMillis()) {
+      schedulePausedReminder()
+      return
+    }
+    reminderPausedForListening = false
+    logVoice("voice.resumeAfterListening", "resuming interrupted reminder")
+    val player = voicePlayer
+    if (player == null) {
+      resumeAlarmChunk()
+      return
+    }
+    notifyVoicePlaybackStart()
+    if (runCatching { player.start() }.isFailure) {
+      notifyVoicePlaybackEnd()
+      runCatching { player.release() }
+      voicePlayer = null
+      speakAlarmTextOnce(currentVoiceText, currentVoiceVolume)
+      reminderOfferedQuietWindow = true
+    }
+  }
+
+  private fun postponeVoiceReplay(postponeMs: Long, interrupt: Boolean = false) {
     val safePostponeMs = postponeMs.coerceIn(1000L, 180_000L)
     voiceReplayBlockedUntil = maxOf(voiceReplayBlockedUntil, System.currentTimeMillis() + safePostponeMs)
+    if (!interrupt) return // postpone next repeat without cutting off this prompt
+    reminderPausedForListening = false
+    replayHandler.removeCallbacks(resumePausedReminder)
+    val interruptedHistoryTask = historyReplay?.current != null && (voiceQueue.pending || pendingAlarmTts != null)
+    logVoice("voice.interrupt", "stopping playback for barge-in", mapOf("voiceActive" to alarmVoicePlaybackActive))
+    if (alarmVoicePlaybackActive || voiceQueue.pending) wakeSession?.markPlayback("用户插话中断，未保证听完")
+    if (wakeSession != null) voiceQueue.cancel()
+    voiceQueue.resume()
+    voiceChunkWatchdog?.let { replayHandler.removeCallbacks(it) }; voiceChunkWatchdog = null
     try { voicePlayer?.stop() } catch (_: Throwable) {}
     try { voicePlayer?.release() } catch (_: Throwable) {}
     try { alarmTts?.stop() } catch (_: Throwable) {}
     pendingAlarmTts = null
     notifyVoicePlaybackEnd()
     voicePlayer = null
-    duckMusicFor(safePostponeMs.coerceAtMost(30_000L))
+    if (interruptedHistoryTask) scheduleVoiceReplay(latestVoiceReplayPayload(JSONObject()))
   }
 
-  private fun duckMusicFor(durationMs: Long) {
-    val player = musicPlayer ?: return
-    // 全静音（而不是压到 18%）：AI 处理/播报期间录音器可能仍在监听，带人声的背景音乐即使很轻
-    // 也会漏进麦克风被转成歌词。窗口结束后自动恢复原音量。
-    try { player.setVolume(0f, 0f) } catch (_: Throwable) { return }
-    musicRestoreRunnable?.let { replayHandler.removeCallbacks(it) }
-    musicRestoreRunnable = Runnable {
-      musicRestoreRunnable = null
-      try { musicPlayer?.setVolume(currentMusicVolume, currentMusicVolume) } catch (_: Throwable) {}
+  private fun applyMusicGain() {
+    val gain = musicState.gain(currentMusicVolume)
+    if (gain != lastMusicGain && alarmSignalPlaybackActive) {
+      lastMusicGain = gain
+      logVoice("music.gain", "background music gain", mapOf("gain" to gain, "configured" to currentMusicVolume))
     }
-    replayHandler.postDelayed(musicRestoreRunnable!!, durationMs.coerceAtLeast(1000L))
+    try { musicPlayer?.setVolume(gain, gain) } catch (_: Throwable) {}
+    val playing = alarmSignalPlaybackActive && runCatching { musicPlayer?.isPlaying == true }.getOrDefault(false)
+    val audible = playing && gain > 0f
+    if (activeSignalPlayback != audible) {
+      activeSignalPlayback = audible
+      lastMusicChangeAt = android.os.SystemClock.elapsedRealtime()
+      outputEpoch++
+      sendBroadcast(Intent(if (audible) ACTION_SIGNAL_PLAYBACK_START else ACTION_SIGNAL_PLAYBACK_END)
+        .setPackage(packageName).putExtra("hasMusic", audible))
+    }
+    updateMusicIntro(playing, audible)
   }
 
-  private fun duckSignalForVoiceListening(durationMs: Long) {
-    val safeMs = durationMs.coerceIn(3000L, 120_000L)
-    val hadSignal = alarmSignalPlaybackActive || activeSignalPlayback || musicPlayer != null || vibrator != null
-    if (!hadSignal) return
-    activeSignalPlayback = false
-    logVoice("signals.duckForListening", "duck alarm signal/music so microphone can hear user speech after prompt", mapOf("durationMs" to safeMs, "hasMusic" to (musicPlayer != null), "vibrate" to (vibrator != null)))
-    sendBroadcast(Intent(ACTION_SIGNAL_PLAYBACK_END).setPackage(packageName).putExtra("reason", "duckForListening"))
-    // 监听用户说话的窗口里把背景音乐完全静音（而不是压到 8%），彻底避免带人声的音乐/歌声
-    // 漏进麦克风被识别成用户文字。窗口结束后恢复原音量。
-    try { musicPlayer?.setVolume(0f, 0f) } catch (_: Throwable) {}
-    try { vibrator?.cancel() } catch (_: Throwable) {}
-    musicRestoreRunnable?.let { replayHandler.removeCallbacks(it) }
-    musicRestoreRunnable = Runnable {
-      musicRestoreRunnable = null
-      try { musicPlayer?.setVolume(currentMusicVolume, currentMusicVolume) } catch (_: Throwable) {}
-      if (alarmSignalPlaybackActive && (musicPlayer != null || vibrator != null)) {
-        activeSignalPlayback = true
-        logVoice("signals.resumeAfterListening", "restore alarm signal/music after voice listening window", mapOf("hasMusic" to (musicPlayer != null), "vibrate" to (vibrator != null)))
-        sendBroadcast(Intent(ACTION_SIGNAL_PLAYBACK_START).setPackage(packageName).putExtra("hasMusic", musicPlayer != null))
+  private fun updateMusicIntro(playing: Boolean, audible: Boolean) {
+    val intro = musicIntro ?: return
+    replayHandler.removeCallbacks(checkMusicIntro)
+    val output = when {
+      musicPlayer == null || !musicState.enabled || currentMusicVolume <= 0f -> VoiceAlarmMusicIntro.Output.UNAVAILABLE
+      audible -> VoiceAlarmMusicIntro.Output.AUDIBLE
+      playing -> VoiceAlarmMusicIntro.Output.TEMPORARILY_MUTED
+      else -> VoiceAlarmMusicIntro.Output.PREPARING
+    }
+    val delay = intro.nextCheckDelay(android.os.SystemClock.uptimeMillis(), output)
+    if (delay > 0L) {
+      val nextCheck = if (output == VoiceAlarmMusicIntro.Output.PREPARING && musicPrepared) minOf(100L, delay) else delay
+      replayHandler.postDelayed(checkMusicIntro, nextCheck)
+    } else {
+      musicIntro = null
+      if (!stopping && alarmSignalPlaybackActive && activePayload != null) {
+        reportRoundStatus("开始闹钟朗读")
+        startInitialVoice(latestVoiceReplayPayload(JSONObject()))
       }
     }
-    replayHandler.postDelayed(musicRestoreRunnable!!, safeMs)
   }
 
   private fun createPlayer(uri: Uri, looping: Boolean, volume: Float = 0.75f, notifyVoice: Boolean = false): MediaPlayer? {
+    if (looping) musicPrepared = false
+    val media = runCatching { MediaPlayer() }.getOrNull() ?: return null
+    val voicePrepareDeadline = Runnable {
+      if (media === voicePlayer) fallBackFromVoiceFile(media, uri)
+    }
     return try {
-      MediaPlayer().apply {
+      media.apply {
         setAudioAttributes(
           AudioAttributes.Builder()
             .setUsage(playbackUsage())
@@ -777,42 +1208,100 @@ class VoiceAlarmRingingService : Service() {
         )
         setDataSource(this@VoiceAlarmRingingService, uri)
         isLooping = looping
-        setVolume(volume, volume)
+        val initialGain = if (looping) musicState.gain(currentMusicVolume) else volume
+        setVolume(initialGain, initialGain)
         applyPreferredOutputDevice(this)
         setOnPreparedListener { player ->
+          replayHandler.removeCallbacks(voicePrepareDeadline)
           try {
             logVoice("media.prepared", "MediaPlayer prepared", mapOf("notifyVoice" to notifyVoice, "looping" to looping, "volume" to volume))
+            if (notifyVoice && player !== voicePlayer) return@setOnPreparedListener
             if (notifyVoice) notifyVoicePlaybackStart()
+            if (looping) {
+              if (player !== musicPlayer) return@setOnPreparedListener
+              musicPrepared = true
+              val gain = musicState.gain(currentMusicVolume)
+              player.setVolume(gain, gain)
+            }
+            if (looping && !musicState.enabled) return@setOnPreparedListener
             player.start()
+            if (looping) applyMusicGain()
           } catch (t: Throwable) {
             logVoice("media.start.error", t.message ?: t.javaClass.simpleName, mapOf("notifyVoice" to notifyVoice))
-            if (notifyVoice) notifyVoicePlaybackEnd()
-            try { player.release() } catch (_: Throwable) {}
+            if (notifyVoice) fallBackFromVoiceFile(player, uri)
+            else {
+              if (looping && player === musicPlayer) clearMusicPlayer()
+              runCatching { player.release() }
+            }
           }
         }
-        setOnCompletionListener {
+        setOnCompletionListener { player ->
           logVoice("media.completion", "MediaPlayer completed", mapOf("notifyVoice" to notifyVoice))
-          if (notifyVoice) notifyVoicePlaybackEnd()
+          if (notifyVoice && player === voicePlayer) notifyVoicePlaybackEnd(completed = true)
         }
         setOnErrorListener { player, what, extra ->
+          replayHandler.removeCallbacks(voicePrepareDeadline)
           logVoice("media.error", "MediaPlayer error", mapOf("notifyVoice" to notifyVoice, "what" to what, "extra" to extra))
-          if (notifyVoice) notifyVoicePlaybackEnd()
-          try { player.release() } catch (_: Throwable) {}
+          if (notifyVoice) fallBackFromVoiceFile(player, uri)
+          else {
+            if (looping && player === musicPlayer) clearMusicPlayer()
+            runCatching { player.release() }
+          }
           true
         }
         try { setWakeMode(this@VoiceAlarmRingingService, PowerManager.PARTIAL_WAKE_LOCK) } catch (_: Throwable) {}
         prepareAsync()
+        if (notifyVoice) replayHandler.postDelayed(voicePrepareDeadline, 2500L)
       }
     } catch (_: Throwable) {
+      runCatching { media.release() }
       null
     }
   }
 
+  private fun fallBackFromVoiceFile(player: MediaPlayer, uri: Uri) {
+    if (player !== voicePlayer) return
+    voicePlayer = null
+    runCatching { player.release() }
+    uri.path?.let { failedVoiceFiles.add(it) }
+    logVoice("media.voice.fallback", "alarm voice file unavailable; using platform TTS")
+    notifyVoicePlaybackEnd()
+    if (!reminderPausedForListening) speakAlarmTextOnce(currentVoiceText, currentVoiceVolume)
+  }
+
+  private fun clearMusicPlayer() {
+    musicPrepared = false
+    musicPlayer = null
+    applyMusicGain()
+  }
+
   private fun stopSignals() {
+    musicIntro = null
+    reminderPausedForListening = false
+    reminderOfferedQuietWindow = false
+    replayHandler.removeCallbacks(resumePausedReminder)
+    replayHandler.removeCallbacks(checkMusicIntro)
+    historyLoading = false
+    historyReplay = null
+    wakeSession?.close(); wakeSession = null
+    roundClient?.cancel(); roundClient = null; roundBusy = false
+    readyRoundRunnable?.let { replayHandler.removeCallbacks(it) }; readyRoundRunnable = null
+    replayRunnable?.let { replayHandler.removeCallbacks(it) }; replayRunnable = null
+    roundStatus = ""
+    wakeupGate.next()
+    ttsInitGate.next()
     val shouldNotifySignalEnd = alarmSignalPlaybackActive
     alarmSignalPlaybackActive = false
+    if (activeSignalPlayback) {
+      lastMusicChangeAt = android.os.SystemClock.elapsedRealtime()
+      outputEpoch++
+    }
     activeSignalPlayback = false
     if (shouldNotifySignalEnd) sendBroadcast(Intent(ACTION_SIGNAL_PLAYBACK_END).setPackage(packageName))
+    voiceQueue.cancel()
+    failedVoiceFiles.clear()
+    liveVoiceText = null
+    voiceChunkWatchdog?.let { replayHandler.removeCallbacks(it) }; voiceChunkWatchdog = null
     logVoice("signals.stop", "stopping alarm signals")
     try { voicePlayer?.stop() } catch (_: Throwable) {}
     try { voicePlayer?.release() } catch (_: Throwable) {}
@@ -826,7 +1315,11 @@ class VoiceAlarmRingingService : Service() {
     alarmTts = null
     alarmTtsReady = false
     pendingAlarmTts = null
+    retriedTtsInitialization = false
+    alarmTtsPrefix = ""
+    alarmTtsLastId = ""
     musicPlayer = null
+    musicPrepared = false
     currentMusicVolume = 0.4f
     vibrator = null
     abandonAlarmAudioFocus()
@@ -867,45 +1360,4 @@ class VoiceAlarmRingingService : Service() {
     audioFocusRequest = null
   }
 
-  @Suppress("DEPRECATION")
-  private fun ensureAudibleAlarmVolume() {
-    try {
-      val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-      // When routed through a headset via USAGE_MEDIA, STREAM_ALARM's volume is irrelevant -
-      // raise STREAM_MUSIC instead so a forgotten-low media volume doesn't make the alarm
-      // effectively silent in the user's ears. Most users already keep STREAM_ALARM near max,
-      // but STREAM_MUSIC is usually left at an everyday-listening level, so push it much closer
-      // to max here (rather than the 70% floor used for the speaker/ALARM case) to restore the
-      // loudness users expect from the alarm once it is only audible through the headset.
-      val stream = playbackStream()
-      val current = audio.getStreamVolume(stream)
-      originalVolumeStream = stream
-      originalAlarmVolume = current
-      val targetRatio = if (headsetOutputConnected()) 0.95f else 0.7f
-      val target = maxOf(1, (audio.getStreamMaxVolume(stream) * targetRatio).toInt())
-      if (current < target) audio.setStreamVolume(stream, target, 0)
-      // 蓝牙耳机若通过 SCO（电话通道）出声，其音量由 STREAM_VOICE_CALL 控制，
-      // STREAM_MUSIC 的提升对它无效——这正是“蓝牙耳机时播报/音乐很小”的原因。
-      // 因此 SCO 生效时把通话流也拉到接近最大，并在结束后恢复。
-      // 正常情况下已不再启用 SCO（会挂起 A2DP）。这里仅在系统确实处于 SCO 出声时兜底：
-      // 此时音量由 STREAM_VOICE_CALL 控制，一并拉高并在结束后恢复。
-      if (audio.isBluetoothScoOn) {
-        val callStream = AudioManager.STREAM_VOICE_CALL
-        val callCurrent = audio.getStreamVolume(callStream)
-        if (originalVoiceCallVolume == null) originalVoiceCallVolume = callCurrent
-        val callTarget = maxOf(1, (audio.getStreamMaxVolume(callStream) * 0.95f).toInt())
-        if (callCurrent < callTarget) audio.setStreamVolume(callStream, callTarget, 0)
-      }
-    } catch (_: Throwable) {}
-  }
-
-  private fun restoreAlarmVolume() {
-    try {
-      val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-      originalAlarmVolume?.let { audio.setStreamVolume(originalVolumeStream, it, 0) }
-      originalVoiceCallVolume?.let { audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, it, 0) }
-    } catch (_: Throwable) {}
-    originalAlarmVolume = null
-    originalVoiceCallVolume = null
-  }
 }

@@ -277,6 +277,14 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
         private String puzzleActivePath = "";
         private final ArrayList<PuzzlePiece> puzzlePieces = new ArrayList<>();
         private final Random puzzleRandom = new Random();
+        private WallpaperVideo puzzleVideo;
+        private String puzzleVideoPath = "";
+        private int puzzleVideoProgram;
+        private long puzzleVideoRetryAt;
+        private boolean puzzleListIsWholeImages;
+        private long puzzleImageDeadline;
+        private float puzzleImageInterval;
+        private boolean puzzleImageNeedsUpload = true;
         private long lastCalligraphyUploadMs = 0L;
         private final Map<Integer, CalligraphyStrokeGlyph> calligraphyStrokeGlyphs = new HashMap<>();
         private int[] fbo = new int[]{0, 0};
@@ -357,12 +365,13 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
 
         @Override
         public void run() {
-            if (!initEgl()) return;
             try {
+                if (!initEgl()) return;
                 initGlObjects();
                 long last = SystemClock.elapsedRealtime();
                 while (running) {
                     if (!visible) {
+                        if (puzzleVideo != null) puzzleVideo.pause();
                         sleepQuiet(120);
                         last = SystemClock.elapsedRealtime();
                         continue;
@@ -467,6 +476,10 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
 
         private void renderFrame(long nowMs, float dt) {
             if (!fboReady) return;
+            if (!"puzzle".equals(cfg.wallpaperMode)) {
+                releasePuzzleVideo();
+                puzzleImageDeadline = 0;
+            }
             if ("calligraphy".equals(cfg.wallpaperMode)) {
                 renderCalligraphyFrame(nowMs);
                 return;
@@ -1026,27 +1039,86 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
         // 形成无限循环的“拆解—复原”过程。
         // ──────────────────────────────────────────────────────────────────
         private void renderPuzzleFrame(long nowMs) {
+            ensurePuzzleImageList();
+            if (isPuzzleVideo(puzzleActivePath)) {
+                renderPuzzleVideo(nowMs);
+                return;
+            }
+            releasePuzzleVideo();
             ensurePuzzleTexture();
             ensurePuzzleCanvasBitmap();
-            ensurePuzzleImageList();
-            ensurePuzzleSourceLoaded();
             if (puzzleCanvasBitmap == null) return;
-            updatePuzzleAnimationState(nowMs);
+
+            if (cfg.puzzleWholeImages) {
+                if (puzzleImageDeadline == 0 || puzzleImageInterval != cfg.puzzleImageIntervalSeconds) {
+                    puzzleImageInterval = cfg.puzzleImageIntervalSeconds;
+                    puzzleImageDeadline = nowMs + (long) (puzzleImageInterval * 1000);
+                } else if (nowMs >= puzzleImageDeadline) {
+                    advancePuzzleImage();
+                    puzzleImageDeadline = nowMs + (long) (puzzleImageInterval * 1000);
+                }
+                ensurePuzzleSourceLoaded();
+                if (puzzleSourceBitmap == null && puzzleAvailablePaths.size() > 1) {
+                    puzzleImageDeadline = Math.min(puzzleImageDeadline, nowMs + 1000L);
+                }
+            } else {
+                ensurePuzzleSourceLoaded();
+                updatePuzzleAnimationState(nowMs);
+            }
 
             long uploadIntervalMs = cfg.powerSave ? 90L : 45L;
-            if (nowMs - lastPuzzleUploadMs >= uploadIntervalMs) {
+            if (puzzleImageNeedsUpload || (!cfg.puzzleWholeImages && nowMs - lastPuzzleUploadMs >= uploadIntervalMs)) {
                 drawPuzzleBitmap(puzzleCanvasBitmap, nowMs);
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, puzzleTexture);
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, puzzleCanvasBitmap, 0);
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
                 lastPuzzleUploadMs = nowMs;
+                puzzleImageNeedsUpload = false;
             }
+            clearPuzzleFrame();
+            drawBitmapTexture(puzzleTexture);
+        }
+
+        private void clearPuzzleFrame() {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             GLES20.glViewport(0, 0, width, height);
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glClearColor(0f, 0f, 0f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-            drawBitmapTexture(puzzleTexture);
+        }
+
+        private static boolean isPuzzleVideo(String path) {
+            return path.startsWith("puzzle_video_", path.lastIndexOf('/') + 1);
+        }
+
+        private void renderPuzzleVideo(long nowMs) {
+            clearPuzzleFrame();
+            if (nowMs < puzzleVideoRetryAt) return;
+            if (!puzzleActivePath.equals(puzzleVideoPath)) {
+                releasePuzzleVideo();
+                puzzleVideoPath = puzzleActivePath;
+                if (puzzleVideoProgram == 0) {
+                    puzzleVideoProgram = createProgram(WallpaperVideo.VERTEX, WallpaperVideo.FRAGMENT);
+                }
+                if (puzzleVideoProgram != 0) puzzleVideo = new WallpaperVideo(puzzleVideoPath, nowMs);
+            }
+            if (puzzleVideo != null && puzzleVideo.render(puzzleVideoProgram, width, height,
+                    cfg.puzzleVideoSound, nowMs)) return;
+            if (puzzleVideo == null || !puzzleVideo.completed()) {
+                puzzleVideoRetryAt = nowMs + 1000L;
+            }
+            releasePuzzleVideo();
+            advancePuzzleImage();
+            puzzleBuiltCols = -1;
+            puzzleImageNeedsUpload = true;
+        }
+
+        private void releasePuzzleVideo() {
+            if (puzzleVideo != null) {
+                puzzleVideo.release();
+                puzzleVideo = null;
+            }
+            puzzleVideoPath = "";
         }
 
         private void ensurePuzzleTexture() {
@@ -1076,24 +1148,29 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
                 puzzleCanvasBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 puzzleCanvasW = w;
                 puzzleCanvasH = h;
+                puzzleImageNeedsUpload = true;
                 puzzlePieces.clear();
                 puzzleBuiltCols = -1;
             }
         }
 
-        // 解析 cfg.puzzleImagePaths（JSON 字符串数组）。仅当原始字符串变化时才
-        // 重新解析，避免每帧都做 JSON 解析。图片集合变化时尽量保留当前展示的
-        // 那一张（如果它依然在新集合里），否则回退到持久化的索引或 0。
+        // 沿用旧版图片路径数组保存素材的添加顺序。整图模式从同一数组筛选图片。
+        // 素材变化时尽量保留当前素材，否则回退到持久化的索引或 0。
         private void ensurePuzzleImageList() {
             String raw = cfg.puzzleImagePaths == null ? "[]" : cfg.puzzleImagePaths;
-            if (raw.equals(puzzleAvailablePathsRaw)) return;
+            if (raw.equals(puzzleAvailablePathsRaw) && puzzleListIsWholeImages == cfg.puzzleWholeImages) return;
+            boolean modeChanged = puzzleListIsWholeImages != cfg.puzzleWholeImages;
+            puzzleListIsWholeImages = cfg.puzzleWholeImages;
+            puzzleImageDeadline = 0;
+            puzzleVideoRetryAt = 0;
+            puzzleImageNeedsUpload = true;
             puzzleAvailablePathsRaw = raw;
             ArrayList<String> list = new ArrayList<>();
             try {
                 JSONArray arr = new JSONArray(raw);
                 for (int i = 0; i < arr.length(); i++) {
                     String p = arr.optString(i, "");
-                    if (!p.isEmpty()) list.add(p);
+                    if (!p.isEmpty() && (!cfg.puzzleWholeImages || !isPuzzleVideo(p))) list.add(p);
                 }
             } catch (Throwable ignored) {
                 // 忽略损坏的 JSON，视为空列表。
@@ -1103,7 +1180,8 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
                 puzzleActiveIndex = 0;
                 puzzleActivePath = "";
             } else {
-                int savedIndex = prefs.getInt("puzzleImageIndex", 0);
+                int savedIndex = modeChanged ? 0 : list.indexOf(puzzleActivePath);
+                if (savedIndex < 0) savedIndex = prefs.getInt("puzzleImageIndex", 0);
                 puzzleActiveIndex = Math.max(0, Math.min(puzzleAvailablePaths.size() - 1, savedIndex));
                 puzzleActivePath = puzzleAvailablePaths.get(puzzleActiveIndex);
             }
@@ -1130,16 +1208,17 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
                 puzzleActiveIndex = (puzzleActiveIndex + 1) % size;
             }
             puzzleActivePath = puzzleAvailablePaths.get(puzzleActiveIndex);
-            try {
+            if (!enginePreview && !cfg.puzzleWholeImages) {
                 prefs.edit().putInt("puzzleImageIndex", puzzleActiveIndex).apply();
-            } catch (Throwable ignored) {}
+            }
         }
 
         // 仅当“当前展示图片”的路径变化时才重新解码；解码时按目标画布尺寸做合理
         // 降采样，避免相机原图（往往几千像素见方）在壁纸引擎里造成内存压力。
         private void ensurePuzzleSourceLoaded() {
             String path = puzzleActivePath == null ? "" : puzzleActivePath;
-            if (path.equals(puzzleLoadedPath) && (puzzleSourceBitmap != null || path.isEmpty())) return;
+            if (path.equals(puzzleLoadedPath)) return;
+            puzzleImageNeedsUpload = true;
             if (puzzleSourceBitmap != null && !puzzleSourceBitmap.isRecycled()) puzzleSourceBitmap.recycle();
             puzzleSourceBitmap = null;
             puzzleLoadedPath = path;
@@ -1177,6 +1256,13 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
         // 否则按阶段推进时间轴，并在“holding”阶段计时结束后切到下一张图片
         // （按轮换模式）、重新切片打乱，形成无限循环的多图轮播。
         private void updatePuzzleAnimationState(long nowMs) {
+            if (puzzleSourceBitmap == null) {
+                if (puzzleAvailablePaths.size() > 1 && nowMs >= puzzleImageDeadline) {
+                    puzzleImageDeadline = nowMs + 1000L;
+                    advancePuzzleImage();
+                }
+                return;
+            }
             int cols = Math.max(2, Math.min(14, cfg.puzzleCols));
             int rows = Math.max(2, Math.min(16, cfg.puzzleRows));
             int batchSize = Math.max(0, cfg.puzzleBatchSize);
@@ -1204,8 +1290,10 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
             } else {
                 if (phaseElapsedSec >= holdSec) {
                     advancePuzzleImage();
-                    ensurePuzzleSourceLoaded();
-                    rebuildPuzzlePieces();
+                    if (!isPuzzleVideo(puzzleActivePath)) {
+                        ensurePuzzleSourceLoaded();
+                        rebuildPuzzlePieces();
+                    }
                 }
             }
         }
@@ -1336,7 +1424,18 @@ public class IntimacyMystifyWallpaperService extends WallpaperService {
                 hint.setColor(Color.argb(170, 255, 255, 255));
                 hint.setTextAlign(Paint.Align.CENTER);
                 hint.setTextSize(Math.min(bitmap.getWidth(), bitmap.getHeight()) * 0.045f);
-                canvas.drawText("请在 App 中选择一张图片", bitmap.getWidth() / 2f, bitmap.getHeight() / 2f, hint);
+                canvas.drawText(cfg.puzzleWholeImages ? "请在 App 中添加图片" : "请在 App 中添加图片或视频", bitmap.getWidth() / 2f, bitmap.getHeight() / 2f, hint);
+                return;
+            }
+            if (cfg.puzzleWholeImages) {
+                float scale = Math.max(bitmap.getWidth() / (float) puzzleSourceBitmap.getWidth(),
+                        bitmap.getHeight() / (float) puzzleSourceBitmap.getHeight());
+                float w = puzzleSourceBitmap.getWidth() * scale;
+                float h = puzzleSourceBitmap.getHeight() * scale;
+                float x = (bitmap.getWidth() - w) / 2f;
+                float y = (bitmap.getHeight() - h) / 2f;
+                canvas.drawBitmap(puzzleSourceBitmap, null, new RectF(x, y, x + w, y + h),
+                        new Paint(Paint.FILTER_BITMAP_FLAG));
                 return;
             }
             if (puzzlePieces.isEmpty()) return;
@@ -11019,6 +11118,8 @@ private void drawArtMotifAccent(StrokeEvent s, ArrayList<float[]> pts, Phase pha
 
         private void releaseGl() {
             try {
+                releasePuzzleVideo();
+                if (puzzleVideoProgram != 0) GLES20.glDeleteProgram(puzzleVideoProgram);
                 deleteFbos();
                 if (calligraphyTexture != 0) {
                     GLES20.glDeleteTextures(1, new int[]{calligraphyTexture}, 0);
@@ -11286,6 +11387,9 @@ private void drawArtMotifAccent(StrokeEvent s, ArrayList<float[]> pts, Phase pha
             cfg.afterglowMaxSec = clamp(prefs.getFloat("afterglowMaxSec", 90f), cfg.afterglowMinSec, 3600f);
             cfg.puzzleImagePaths = prefs.getString("puzzleImagePaths", "[]");
             if (cfg.puzzleImagePaths == null) cfg.puzzleImagePaths = "[]";
+            cfg.puzzleWholeImages = prefs.getBoolean("puzzleWholeImages", false);
+            cfg.puzzleImageIntervalSeconds = clamp(prefs.getFloat("puzzleImageIntervalSeconds", 10f), 1f, 1200f);
+            cfg.puzzleVideoSound = prefs.getBoolean("puzzleVideoSound", false);
             cfg.puzzleRotationMode = prefs.getString("puzzleRotationMode", "sequential");
             if (cfg.puzzleRotationMode == null) cfg.puzzleRotationMode = "sequential";
             cfg.puzzleCols = Math.round(clamp(prefs.getInt("puzzleCols", 5), 2, 14));
@@ -11485,7 +11589,10 @@ private void drawArtMotifAccent(StrokeEvent s, ArrayList<float[]> pts, Phase pha
         float afterglowMinSec = 20f;
         float afterglowMaxSec = 90f;
         // 拼图壁纸（第三种动态壁纸模式）配置。
-        String puzzleImagePaths = "[]";        // JSON 字符串数组，支持多张图片
+        String puzzleImagePaths = "[]";        // JSON 数组，按添加顺序保存图片和视频路径
+        boolean puzzleWholeImages;
+        float puzzleImageIntervalSeconds = 10f;
+        boolean puzzleVideoSound;
         String puzzleRotationMode = "sequential"; // "sequential" | "random"
         int puzzleCols = 5;
         int puzzleRows = 7;

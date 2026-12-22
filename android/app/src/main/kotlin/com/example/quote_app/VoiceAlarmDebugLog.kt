@@ -77,9 +77,15 @@ object VoiceAlarmDebugLog {
     val file = latestLogFile(context) ?: return ""
     return try {
       if (!file.exists()) return ""
-      val bytes = file.readBytes()
-      val start = (bytes.size - maxBytes.coerceAtLeast(4096)).coerceAtLeast(0)
-      String(bytes, start, bytes.size - start, Charsets.UTF_8)
+      java.io.RandomAccessFile(file, "r").use { reader ->
+        val start = (reader.length() - maxBytes.coerceAtLeast(4096)).coerceAtLeast(0)
+        reader.seek((start - 1L).coerceAtLeast(0))
+        if (start > 0 && reader.read() != 10) reader.readLine()
+        val count = (reader.length() - reader.filePointer).coerceIn(0, maxBytes.coerceAtLeast(4096).toLong()).toInt()
+        val bytes = ByteArray(count)
+        reader.readFully(bytes)
+        String(bytes, Charsets.UTF_8)
+      }
     } catch (t: Throwable) {
       "读取日志失败：${t.message ?: t.javaClass.simpleName}"
     }
