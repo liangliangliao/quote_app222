@@ -384,6 +384,7 @@ class SemanticScopePanelState extends State<SemanticScopePanel> {
       error = null;
       pathNotice = '';
     });
+    _notify();
     try {
       final known = current.goals.where((g) => g.label == label).toList();
       final goal = known.isNotEmpty
@@ -423,19 +424,35 @@ class SemanticScopePanelState extends State<SemanticScopePanel> {
                     : '路径暂未设计完成，请检查文字 AI 设置后重试');
       }
     } finally {
-      if (mounted && n == generation) setState(() => busy = false);
+      if (mounted && n == generation) {
+        setState(() => busy = false);
+        _notify();
+      }
     }
   }
 
   Future<void> _keep(SemanticScope next, int n) async {
     try {
       await service.remember(widget.sources, widget.focus, next,
-          context: widget.analysisContext);
+          context: widget.analysisContext.withInquiry(inquiry));
+      if (mounted && n == generation) {
+        setState(() {
+          saved = true;
+          savePending = false;
+          _pendingRaw = '';
+        });
+      }
     } catch (_) {
       if (mounted && n == generation) {
-        setState(() => pathNotice = '已显示，暂未保存；可稍后重试。');
+        setState(() {
+          saved = false;
+          savePending = true;
+          _pendingRaw = '';
+          error = '路径或目标已显示，尚未保存；请重试本地保存。';
+        });
       }
     }
+    if (mounted && n == generation) _notify();
   }
 
   Future<void> _addGoal(String label, String criterion) async {
@@ -838,9 +855,15 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
             (view) => widget.allowCircles || view != EpistemicViewKind.circles)
         .toList();
     final preferred = chosen ?? widget.preferredView;
+    // The reader's explicit navigation must stay selected even when the
+    // corresponding result is empty or a request temporarily disables controls.
     if ((preferred == EpistemicViewKind.hierarchy ||
-            (preferred == EpistemicViewKind.circles && widget.allowCircles)) &&
-        !views.contains(preferred)) views.insert(0, preferred!);
+            (preferred == EpistemicViewKind.circles && widget.allowCircles) ||
+            preferred == EpistemicViewKind.paths ||
+            preferred == EpistemicViewKind.judgment) &&
+        !views.contains(preferred)) {
+      views.insert(0, preferred!);
+    }
     // The five forms are questions that can be put to any sentence, so the
     // panel always offers them, even before any ground has been built.
     if (widget.onRequestGrounds != null &&
@@ -1235,6 +1258,10 @@ class _SemanticScopeViewState extends State<SemanticScopeView> {
       if (active == EpistemicViewKind.judgment) ...[
         const Text('判断力 · 围绕当前目的辨清同异',
             style: TextStyle(fontWeight: FontWeight.bold)),
+        if (!value.availableViews.contains(EpistemicViewKind.judgment))
+          const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('当前分析尚未形成明确的同异判断，可重试深入分析。')),
         for (final j in value.judgments)
           Card(
               elevation: 0,

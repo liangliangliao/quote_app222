@@ -46,6 +46,7 @@ class _QuoteCognitiveReaderState extends State<QuoteCognitiveReader> {
   bool _choseTab = false;
   int _artRevision = 0;
   int _conceptTab = 0;
+  int _judgmentTab = 0;
   SemanticScope? _semanticConcepts;
   final _semanticKey = GlobalKey<SemanticScopePanelState>();
   int _loadRevision = 0;
@@ -324,13 +325,23 @@ class _QuoteCognitiveReaderState extends State<QuoteCognitiveReader> {
                   ),
                   if (_tab == 1)
                     Wrap(spacing: 8, runSpacing: 4, children: [
-                      for (final item in ['概念关系', '含义圈', '相关名言', '类属树'].indexed)
+                      for (final item in ['概念关系', '含义圈', '相关名言', '类属树', '概念路径'].indexed)
                         if (item.$1 != 1 || prefs.relations)
                           ChoiceChip(
                               label: Text(item.$2),
                               selected: _conceptTab == item.$1,
                               onSelected: (_) =>
                                   setState(() => _conceptTab = item.$1)),
+                    ]),
+                  if (_tab == 3)
+                    Wrap(spacing: 8, runSpacing: 4, children: [
+                      for (final item in ['四重根据', '判断力'].indexed)
+                        ChoiceChip(
+                          label: Text(item.$2),
+                          selected: _judgmentTab == item.$1,
+                          onSelected: (_) =>
+                              setState(() => _judgmentTab = item.$1),
+                        ),
                     ]),
                   Offstage(
                       offstage: _tab == 2 ||
@@ -349,12 +360,15 @@ class _QuoteCognitiveReaderState extends State<QuoteCognitiveReader> {
                         preferredView: _tab == 0
                             ? EpistemicViewKind.abstraction
                             : _tab == 3
-                                ? EpistemicViewKind.grounds
-                                : _conceptTab == 1
-                                    ? EpistemicViewKind.circles
-                                    : _conceptTab == 3
-                                        ? EpistemicViewKind.hierarchy
-                                        : EpistemicViewKind.connections,
+                                ? (_judgmentTab == 0
+                                    ? EpistemicViewKind.grounds
+                                    : EpistemicViewKind.judgment)
+                                : switch (_conceptTab) {
+                                    1 => EpistemicViewKind.circles,
+                                    3 => EpistemicViewKind.hierarchy,
+                                    4 => EpistemicViewKind.paths,
+                                    _ => EpistemicViewKind.connections,
+                                  },
                         onStateChanged: () {
                           if (mounted) setState(() {});
                         },
