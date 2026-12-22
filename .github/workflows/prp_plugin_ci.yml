@@ -66,6 +66,18 @@ jobs:
           lib/pages/settings_page.dart lib/widgets/settings_dashboard.dart lib/main.dart
       - name: Plugin contracts and interactive flows
         run: flutter test --no-pub --reporter expanded test/prp_plugin test/tal_failure_change
+      - name: Render review candidates after a test failure
+        if: failure()
+        run: flutter test --no-pub --update-goldens --reporter expanded test/prp_plugin/visual_test.dart
+      - name: Upload visual regression evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prp-visual-regression-evidence
+          path: |
+            test/prp_plugin/failures/
+            docs/prp/screenshots/
+          if-no-files-found: warn
       - name: Build the complete Flutter bundle for Android arm64
         run: flutter build bundle --debug --no-pub --target-platform android-arm64
       - name: Safety, kindling and settings regressions
