@@ -53,6 +53,28 @@ class _Ai extends UnifiedAiService {
       String? forcedModel,
       double? temperature}) async {
     prompts.add(prompt);
+    if (purpose.startsWith('cognition.semantic.paths.')) {
+      return jsonEncode({
+        'paths': [
+          {
+            'kind': 'means',
+            'title': '认知与行动路线',
+            'layer': '认知',
+            'start_id': 'body',
+            'steps': [
+              for (final label in [
+                '感知身体需要', '暂停超出能力的行动', '区分实际限制',
+                '选择合宜的调整', '观察真实结果', '修订自我评价',
+              ])
+                {'label': label, 'link': '根据前一步的具体经验继续检验'}
+            ],
+            'goal_link': '用核实的行动结果修订判断',
+            'note': '以当前真实经验为条件，不断言普遍因果',
+            'status': 'interpretation',
+          }
+        ],
+      });
+    }
     return delayed == null ? jsonEncode(bodyGraph()) : await delayed!.future;
   }
 }
@@ -257,6 +279,68 @@ void main() {
     await t.tap(find.textContaining('完整结果').last);
     await settle(t);
     expect(ai.prompts, hasLength(1));
+  });
+
+  testWidgets(
+      'real reader exposes concept paths, designs a route, saves it and keeps the judgment view reachable',
+      (t) async {
+    await t.runAsync(saved);
+    final reader = QuoteCognitiveReader(
+        quote: const QuoteReference(
+            id: 'body', content: bodyQuote, author: '尼采'),
+        topic: '身体与自我评价',
+        authorLabel: '尼采',
+        note: '',
+        semanticService: service);
+    await mount(t, reader);
+    final state = t.state<SemanticScopePanelState>(
+        find.byType(SemanticScopePanel, skipOffstage: false));
+
+    Future<void> tapText(String text) async {
+      final target = find.text(text).first;
+      await t.ensureVisible(target);
+      await t.tap(target);
+      await settle(t);
+    }
+
+    await tapText('概念');
+    await tapText('概念路径');
+    expect(find.text('概念路径 · 同一出发点，不同路径'), findsOneWidget);
+    expect(find.text('条条大路通罗马 · 通向同一个目的'), findsOneWidget);
+    expect(ai.prompts, isEmpty);
+
+    final add = find.text('添加目的／终点');
+    await t.ensureVisible(add);
+    await t.tap(add);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, '目的、终点或方向'), '形成真实自我判断');
+    await t.tap(find.text('添加'));
+    await settle(t);
+    expect(state.result!.goals.single.label, '形成真实自我判断');
+    expect(ai.prompts, isEmpty);
+
+    await tapText('设计 5 条通向「形成真实自我判断」的路径');
+    expect(ai.prompts, hasLength(1));
+    expect(ai.prompts.single, contains('形成真实自我判断'));
+    expect(state.result!.paths.single.title, '认知与行动路线');
+    expect(state.result!.scopeRelations, hasLength(7));
+    expect(find.text('要求 5 条，只得到 1 条合格路径。'), findsOneWidget);
+
+    await tapText('判断');
+    await tapText('判断力');
+    expect(find.text('判断力 · 围绕当前目的辨清同异'), findsOneWidget);
+    expect(t.state(find.byType(SemanticScopePanel, skipOffstage: false)), same(state));
+    expect(ai.prompts, hasLength(1));
+
+    await mount(t, reader);
+    await tapText('概念');
+    await tapText('概念路径');
+    final restored = t.state<SemanticScopePanelState>(
+        find.byType(SemanticScopePanel, skipOffstage: false));
+    expect(restored.result!.goals.single.label, '形成真实自我判断');
+    expect(restored.result!.paths.single.title, '认知与行动路线');
+    expect(ai.prompts, hasLength(1));
+    expect(t.takeException(), isNull);
   });
 
   testWidgets(
