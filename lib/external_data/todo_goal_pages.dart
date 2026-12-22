@@ -261,8 +261,9 @@ Future<void> _recordProblemNodeEffortWithDialog({
 
 
 class TodoGoalHomePage extends StatefulWidget {
-  const TodoGoalHomePage({super.key, this.initialTaskId});
+  const TodoGoalHomePage({super.key, this.initialTaskId, this.goalDao});
   final String? initialTaskId;
+  final TodoGoalDao? goalDao;
 
   @override
   State<TodoGoalHomePage> createState() => _TodoGoalHomePageState();
@@ -270,7 +271,7 @@ class TodoGoalHomePage extends StatefulWidget {
 
 class _TodoGoalHomePageState extends State<TodoGoalHomePage> with SingleTickerProviderStateMixin {
   final _todoDao = TodoDao();
-  final _goalDao = TodoGoalDao();
+  late final _goalDao = widget.goalDao ?? TodoGoalDao();
   final _ai = TodoGoalAiService();
   final _promptConfig = TodoGoalPromptConfig();
   final _manualGoalTitleCtrl = TextEditingController();
@@ -684,6 +685,7 @@ ${quote.translation}
             Tab(text: '意义罗盘'),
             Tab(text: '价值校准'),
             Tab(text: '足下努力'),
+            Tab(text: '向上基线'),
           ],
         ),
         actions: [
@@ -736,6 +738,16 @@ ${quote.translation}
                     ),
                     _buildCompassTab(),
                     _EffortOperatingSystemTab(goals: _goals, todaySteps: _todaySteps, onDataChanged: _load),
+                    TodoRaiseBasePage(
+                      dao: _goalDao,
+                      goals: _goals,
+                      todaySteps: _todaySteps,
+                      reflections: _reflections,
+                      onOpenActions: () => _tabController.animateTo(2),
+                      onOpenFailure: () => _tabController.animateTo(4),
+                      onOpenReview: () => _tabController.animateTo(3),
+                      onDataChanged: _load,
+                    ),
                   ],
                 ),
                 if (_busy)
