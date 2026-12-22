@@ -1,0 +1,40 @@
+name: Zhaojian Module CI
+
+on:
+  pull_request:
+    paths:
+      - 'lib/zhaojian/**'
+      - 'lib/zhaojian_host/**'
+      - 'lib/pages/discover_page.dart'
+      - 'lib/data/db.dart'
+      - 'test/zhaojian/**'
+      - '.github/workflows/zhaojian_ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zhaojian-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.3'
+          channel: stable
+          cache: true
+      - name: Install SQLite development library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev
+      - run: flutter pub get
+      - name: Analyze module and host wiring
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/zhaojian lib/zhaojian_host test/zhaojian
+      - name: Verify navigation, persistence, decisions and interaction flows
+        run: flutter test --no-pub --reporter expanded test/zhaojian
