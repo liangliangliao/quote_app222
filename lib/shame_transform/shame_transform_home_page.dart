@@ -18,7 +18,9 @@ const _sage = Color(0xFFD8EEE8);
 const _muted = Color(0xFF6F665E);
 
 class ShameTransformHomePage extends StatefulWidget {
-  const ShameTransformHomePage({super.key});
+  const ShameTransformHomePage({super.key, this.dao});
+
+  final ShameTransformDao? dao;
 
   @override
   State<ShameTransformHomePage> createState() =>
@@ -26,7 +28,7 @@ class ShameTransformHomePage extends StatefulWidget {
 }
 
 class _ShameTransformHomePageState extends State<ShameTransformHomePage> {
-  final ShameTransformDao _dao = ShameTransformDao();
+  late final ShameTransformDao _dao = widget.dao ?? ShameTransformDao();
   List<ShameEvent> _events = const [];
   List<EvidenceItem> _evidence = const [];
   Map<String, int> _metrics = const {};
@@ -112,6 +114,13 @@ class _ShameTransformHomePageState extends State<ShameTransformHomePage> {
                     builder: (_) => GoalShameProfilesPage(dao: _dao),
                   ),
                 );
+              } else if (value == 'selfMap') {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ShameSelfMapPage(dao: _dao),
+                  ),
+                );
               } else if (value == 'scripts') {
                 Navigator.push(
                   context,
@@ -183,6 +192,7 @@ class _ShameTransformHomePageState extends State<ShameTransformHomePage> {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'voices', child: Text('内在批判声音卡')),
               PopupMenuItem(value: 'goals', child: Text('目标羞耻画像')),
+              PopupMenuItem(value: 'selfMap', child: Text('长期自我图谱')),
               PopupMenuItem(value: 'scripts', child: Text('羞耻脚本地图')),
               PopupMenuItem(value: 'affect', child: Text('积极情感恢复日志')),
               PopupMenuDivider(),
