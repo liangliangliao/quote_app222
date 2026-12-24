@@ -22,7 +22,16 @@ class EvidenceGrowthDao {
   Future<void>? _ready;
   Future<Database> _database() => _databaseProvider();
   Future<Database> knowledgeDatabase() => _databaseProvider();
-  Future<void> ensureTables() => _ready ??= _createTables();
+  Future<void> ensureTables() async {
+    final operation = _ready ??= _createTables();
+    try {
+      await operation;
+    } catch (_) {
+      // Do not permanently cache a transient host-migration/SQLite failure.
+      if (identical(_ready, operation)) _ready = null;
+      rethrow;
+    }
+  }
 
   Future<void> _createTables() async {
     final db = await _database();

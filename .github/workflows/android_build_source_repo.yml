@@ -192,13 +192,22 @@ jobs:
             ~/.gradle/wrapper
           key: prp-gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
 
-      # Automatic APK delivery remains compile-only. A manual dispatch may
-      # explicitly request Self OS checks without running other module suites.
-      - name: Prepare SQLite for Self OS tests
-        if: steps.detect.outputs.project_type == 'flutter' && inputs.self_os_checks == true
+      # A successful APK compile cannot detect broken in-place SQLite upgrades.
+      # Gate each delivery on the shared database and pre-merge persistence
+      # regression; broader module suites remain opt-in.
+      - name: Prepare SQLite for host database tests
+        if: steps.detect.outputs.project_type == 'flutter'
         run: |
           sudo apt-get update
           sudo apt-get install -y libsqlite3-dev
+
+      - name: Verify existing data survives host database upgrade
+        if: steps.detect.outputs.project_type == 'flutter'
+        working-directory: ${{ steps.detect.outputs.project_dir }}
+        run: >-
+          flutter test --no-pub --reporter expanded
+          test/kindling/host_db_open_smoke_test.dart
+          test/kindling/host_db_migration_regression_test.dart
 
       - name: Analyze Self OS only
         if: steps.detect.outputs.project_type == 'flutter' && inputs.self_os_checks == true

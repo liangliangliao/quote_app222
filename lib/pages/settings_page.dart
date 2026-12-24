@@ -28,6 +28,7 @@ import 'dart:convert';
 import '../data/scale_dao.dart';
 
 import '../data/dao.dart';
+import '../data/db.dart';
 import '../data/kv_dao.dart';
 import '../services/scheduler_service.dart';
 import '../utils/debug_logger.dart';
@@ -301,6 +302,7 @@ class SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver 
   int _overviewGeneration = 0;
   bool _settingsLoading = true;
   bool _detailLoadFailed = false;
+  String? _detailLoadFailureCode;
   bool _savingSettings = false;
   int _voiceSettingsRevision = 0;
   Future<void>? _loadOperation;
@@ -3575,9 +3577,17 @@ Future<String?> _saveAvatarTemp(File file) async {
   Future<void> _loadDetail() async {
     try {
       await _load();
-      if (mounted) setState(() => _detailLoadFailed = false);
-    } catch (_) {
-      if (mounted) setState(() => _detailLoadFailed = true);
+      if (mounted) setState(() {
+        _detailLoadFailed = false;
+        _detailLoadFailureCode = null;
+      });
+    } catch (error) {
+      final code = AppDatabase.lastOpenFailure ?? error.runtimeType.toString();
+      debugPrint('[Settings] detail load failed: $code');
+      if (mounted) setState(() {
+        _detailLoadFailed = true;
+        _detailLoadFailureCode = code;
+      });
     } finally {
       if (mounted) setState(() => _settingsLoading = false);
     }
@@ -3978,6 +3988,8 @@ Future<String?> _saveAvatarTemp(File file) async {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Text('设置暂时未能读取'),
+                      if (_detailLoadFailureCode != null)
+                        Text('诊断代码：$_detailLoadFailureCode'),
                       TextButton(
                         onPressed: () {
                           setState(() => _settingsLoading = true);
