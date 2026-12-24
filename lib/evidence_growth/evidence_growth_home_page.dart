@@ -66,6 +66,7 @@ class _EvidenceGrowthHomePageState extends State<EvidenceGrowthHomePage>
   late final _ai = EvidenceGrowthAiService(dao: _dao);
   var _tab = 0;
   var _loading = true;
+  String? _loadFailure;
   var _routing = false;
   var _syncing = false;
   List<RealityTrial> _active = const [];
@@ -89,9 +90,21 @@ class _EvidenceGrowthHomePageState extends State<EvidenceGrowthHomePage>
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('知识缓存暂不可用，已使用随 App 提供的稳定版本。')));
     }
-    await _dao.ensureTables();
-    unawaited(const EvidenceGrowthNotificationService().reconcile());
-    await _reload();
+    try {
+      await _dao.ensureTables();
+      await _reload();
+      unawaited(const EvidenceGrowthNotificationService().reconcile());
+    } catch (error) {
+      final code = AppDatabase.lastOpenFailure ?? error.runtimeType.toString();
+      debugPrint('[EvidenceGrowth] initialization failed: $code');
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailure = code;
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     if (widget.notification != null) {
       final targets = widget.notification!.targets;
@@ -174,6 +187,7 @@ class _EvidenceGrowthHomePageState extends State<EvidenceGrowthHomePage>
       _recent = recent;
       _summary = summary;
       _loading = false;
+      _loadFailure = null;
     });
     if (sync) unawaited(_sync());
     unawaited(const EvidenceGrowthNotificationService().reconcile());
@@ -364,12 +378,36 @@ class _EvidenceGrowthHomePageState extends State<EvidenceGrowthHomePage>
                       context,
                       MaterialPageRoute(
                           builder: (_) => _SettingsPage(dao: _dao)))
-                  .then((_) => _reload()),
+                  .then((_) async {
+                    if (mounted && _loadFailure == null && !_loading) {
+                      await _reload();
+                    }
+                  }),
               icon: const Icon(Icons.settings_outlined)),
         ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadFailure != null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('本地成长数据暂时未能读取'),
+                  Text('诊断代码：$_loadFailure'),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _loading = true;
+                        _loadFailure = null;
+                      });
+                      unawaited(_initialize());
+                    },
+                    child: const Text('重新读取'),
+                  ),
+                ],
+              ),
+            )
           : IndexedStack(
               index: _tab,
               children: [

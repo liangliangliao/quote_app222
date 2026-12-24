@@ -44,6 +44,16 @@ class QuoteKnowledgeSchema {
   }
 
   static Future<void> ensure(DatabaseExecutor db) async {
+    // Serialize the PRAGMA / ALTER sequence, including calls from background
+    // isolates. Callers already inside a transaction pass that executor.
+    if (db is Database) {
+      await db.transaction(_ensure);
+    } else {
+      await _ensure(db);
+    }
+  }
+
+  static Future<void> _ensure(DatabaseExecutor db) async {
     await db.execute('''CREATE TABLE IF NOT EXISTS qk_categories (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL, definition TEXT NOT NULL,
       parent_id TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL, created_ms INTEGER NOT NULL,

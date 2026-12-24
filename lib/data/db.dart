@@ -12,294 +12,313 @@ import '../kindling/kindling.dart';
 import '../zhaojian/zhaojian.dart' show ZhaojianSchema;
 
 class AppDatabase {
+  static const int schemaVersion = 39;
   static Database? _db;
   static Future<Database>? _opening;
+  // A stage/code is safe to display: never include SQL bind arguments,
+  // user records, or API keys in diagnostics.
+  static String? lastOpenFailure;
 
   static Future<Database> instance() async {
     if (_opening != null) return await _opening!;
-    if (_db != null) return _db!;
+    if (_db?.isOpen == true) return _db!;
     final opening = _openAndMigrate();
     _opening = opening;
-    try {return await opening;}
-    catch (_) {final failed = _db; _db = null; if (failed != null) await failed.close(); rethrow;}
-    finally {_opening = null;}
+    try {
+      final db = await opening;
+      _db = db;
+      lastOpenFailure = null;
+      return db;
+    } finally {
+      _opening = null;
+    }
+  }
+
+  static String _failureCode(Object error) {
+    final message = error.toString().toLowerCase();
+    for (final entry in const {
+      'duplicate column': 'DUPLICATE_COLUMN',
+      'no such column': 'MISSING_COLUMN',
+      'no such table': 'MISSING_TABLE',
+      'database is locked': 'LOCKED',
+      'database table is locked': 'LOCKED',
+      'database_closed': 'CLOSED',
+      'malformed': 'MALFORMED',
+      'readonly': 'READ_ONLY',
+      'disk is full': 'DISK_FULL',
+      'constraint': 'CONSTRAINT',
+    }.entries) {
+      if (message.contains(entry.key)) return entry.value;
+    }
+    return error.runtimeType.toString();
+  }
+
+  static Future<void> _optional(
+      String stage, Future<void> Function() migrate) async {
+    try {
+      await migrate();
+    } catch (error) {
+      // A broken feature schema must not close the shared host database.
+      // That feature can retry its own migration; leave its records intact.
+      print('[AppDatabase] optional migration $stage: ${_failureCode(error)}');
+    }
   }
 
   static Future<Database> _openAndMigrate() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final path = p.join(dir.path, 'quotes.db');
-    final opening = openDatabase(
-      path,
-      // Bump the database version to trigger onUpgrade for recent migrations.
-      // Increasing this version number ensures that any device with an older
-      // schema (missing columns or tables) will run the upgrade logic below.
-      // Without bumping, onUpgrade would not be invoked on devices that have
-      // already migrated, and thus they would not receive fixes such as
-      // idempotent creation of the logs table.  We bump the version to 13 here
-      // so that devices upgrading from version 12 will still execute the
-      // _upgrade logic which ensures the logs table exists.  Future changes
-      // should increment this value accordingly.
-      // v35: rebuild legacy 知行树 action tables that still contain required
-      // columns such as diagnosis_id from pre-product schemas.
-      // v36: 照见模块新增 z_ 前缀表（模块自管迁移，幂等）。
-      // v37: 照见 schema v2（z_decision 新增 align_json）；模块的 migrate 按自己的版本补列。
-      // v38: 照见 schema v3（新增通用条目表 z_item）；之后只增页面，不再改表。
-      version: 38,
-      onCreate: _create,
-      onUpgrade: _upgrade,
-    );
-    _db = await opening;
-
-    // Debug: print DB absolute path and notify native
+    Database? opened;
+    var stage = 'OPEN';
     try {
-      // ignore: avoid_print
-      print('[DBG] AppDatabase opened at: ' + path);
+      final dir = await getApplicationDocumentsDirectory();
+      final path = p.join(dir.path, 'quotes.db');
+      final db = await openDatabase(
+        path,
+        version: schemaVersion,
+        onCreate: _create,
+        onUpgrade: _upgrade,
+        onConfigure: (db) async {
+          // Foreground, WorkManager and native reminders can access the same
+          // file. Allow short-lived locks to clear instead of failing opens.
+          await db.rawQuery('PRAGMA busy_timeout = 5000');
+        },
+      );
+      opened = db;
+      stage = 'CORE_SCHEMA';
+      await db.execute('PRAGMA foreign_keys = ON');
+      await _ensureCoreSchema(db);
 
-    // --- enumerate db schema
-    final db = _db!;  // assert non-null: we just opened it above (all user tables & columns) ---
-    final List<Map<String, Object?>> _tables = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
-    final Map<String, List<String>> _schema = {};
-    for (final t in _tables) {
-      final name = (t['name'] ?? '') as String;
-      if (name.isEmpty) continue;
-      final cols = await db.rawQuery('PRAGMA table_info(' + name + ')');
-      final List<String> colNames = [];
-      for (final c in cols) {
-        final cn = (c['name'] ?? '') as String;
-        if (cn.isNotEmpty) colNames.add(cn);
-      }
-      _schema[name] = colNames;
-    }
+      // Optional modules are independent of the shared configuration and
+      // history. Serialize read/ALTER/CREATE operations using transactions.
+      await _optional('VOICE', () => db.transaction(_ensureVoiceLabTables));
+      await _optional('AI_ASSISTANT', () => db.transaction(ensureAiAssistantTables));
+      await _optional('SEMANTIC', () => db.transaction(ensureSemanticConsistencyTables));
+      await _optional('KINDLING', () => db.transaction((txn) =>
+          KindlingSchema.migrate(txn, schemaVersion, schemaVersion)));
+      await _optional('ZHAOJIAN', () => db.transaction((txn) =>
+          ZhaojianSchema.migrate(txn, schemaVersion, schemaVersion)));
 
-      // Notify native side about database info. When running in background isolates (e.g. WorkManager),
-      // the native.scheduler channel may not be registered, which would cause an unhandled
-      // MissingPluginException if the future is not awaited and caught.  To avoid crashing,
-      // await the call and catch any exception.
+      // Keep manual imports and carousel storage compatible with older databases.
+      // AI acquisition checks its durable history before saving; a global unique
+      // index cannot detect translations or semantically equivalent quotations.
       try {
-        const _ch = MethodChannel('native.scheduler');
-        await _ch.invokeMethod('dbInfo', {'dbPath': path, 'version': 5, 'schema': _schema});
-      } catch (_) {
-        // ignore missing plugin errors when background isolate is missing native channel
-      }
-    } catch (t) { /* ignore */ }
+        await db.execute('DROP INDEX IF EXISTS uq_quotes_content');
+      } catch (_) {}
 
-    await _db!.execute('PRAGMA foreign_keys = ON');
-
-    // Keep manual imports and carousel storage compatible with older databases.
-    // AI acquisition checks its durable history before saving; a global unique
-    // index cannot detect translations or semantically equivalent quotations.
-    try {
-      await _db!.execute('DROP INDEX IF EXISTS uq_quotes_content');
-    } catch (_) {}
-
-    // This lives at the database boundary (rather than only inside the 知行树
-    // DAO) so an already-installed app repairs the legacy table as soon as it
-    // opens the database.  It prevents an old schema from reaching the
-    // “开始并记录” insert path without action_uid.
-    try {
-      await ensureZhixingActionSchema(_db!);
-    } catch (_) {
-      // The DAO repeats this idempotent repair before every 知行树 access.
-    }
-
-    // --- Ensure "Change · Self-help" and Fitbit integration tables exist ---
-    // These CREATE statements are idempotent and safe to run on every open.
-    try {
-      final db = _db!;
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS self_help_records (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          timestamp_ms INTEGER NOT NULL,
-          stai6_score INTEGER,
-          stai6_prorated REAL,
-          arousal_0_100 REAL,
-          valence_0_100 REAL,
-          demand_0_100 REAL,
-          resources_0_100 REAL,
-          distress_0_100 REAL,
-          bpm REAL,
-          rmssd_ms REAL,
-          signal_quality REAL,
-          -- composite model outputs
-          arousal_0_10 REAL,
-          confidence_0_1 REAL,
-          subjective_index_0_1 REAL,
-          physiological_index_0_1 REAL,
-          model_version TEXT,
-          model_explain TEXT,
-          warnings_json TEXT,
-          -- wearable snapshot (Fitbit, best-effort)
-          fitbit_resting_bpm REAL,
-          fitbit_current_bpm REAL,
-          fitbit_hrv_rmssd_ms REAL,
-          fitbit_breathing_rate REAL,
-          fitbit_sleep_minutes REAL,
-          fitbit_sleep_efficiency REAL,
-          fitbit_steps REAL,
-          fitbit_spo2_avg REAL,
-          fitbit_skin_temp_dev REAL,
-          fitbit_active_zone_minutes REAL,
-          fitbit_cardio_score REAL,
-          zone TEXT,
-          note TEXT
-        )
-      ''');
-
-
-      // Ensure new subjective appraisal columns exist (idempotent on upgrades).
+      // This lives at the database boundary (rather than only inside the 知行树
+      // DAO) so an already-installed app repairs the legacy table as soon as it
+      // opens the database.  It prevents an old schema from reaching the
+      // “开始并记录” insert path without action_uid.
       try {
-        final infoSelfHelp = await db.rawQuery("PRAGMA table_info(self_help_records)");
-        final colsSelfHelp = infoSelfHelp.map((e) => e['name'] as String).toList();
-        if (!colsSelfHelp.contains('demand_0_100')) await db.execute("ALTER TABLE self_help_records ADD COLUMN demand_0_100 REAL");
-        if (!colsSelfHelp.contains('resources_0_100')) await db.execute("ALTER TABLE self_help_records ADD COLUMN resources_0_100 REAL");
-        if (!colsSelfHelp.contains('distress_0_100')) await db.execute("ALTER TABLE self_help_records ADD COLUMN distress_0_100 REAL");
-
-        // Composite model columns (idempotent)
-        if (!colsSelfHelp.contains('arousal_0_10')) await db.execute("ALTER TABLE self_help_records ADD COLUMN arousal_0_10 REAL");
-        if (!colsSelfHelp.contains('confidence_0_1')) await db.execute("ALTER TABLE self_help_records ADD COLUMN confidence_0_1 REAL");
-        if (!colsSelfHelp.contains('subjective_index_0_1')) await db.execute("ALTER TABLE self_help_records ADD COLUMN subjective_index_0_1 REAL");
-        if (!colsSelfHelp.contains('physiological_index_0_1')) await db.execute("ALTER TABLE self_help_records ADD COLUMN physiological_index_0_1 REAL");
-        if (!colsSelfHelp.contains('model_version')) await db.execute("ALTER TABLE self_help_records ADD COLUMN model_version TEXT");
-        if (!colsSelfHelp.contains('model_explain')) await db.execute("ALTER TABLE self_help_records ADD COLUMN model_explain TEXT");
-        if (!colsSelfHelp.contains('warnings_json')) await db.execute("ALTER TABLE self_help_records ADD COLUMN warnings_json TEXT");
-
-        // Fitbit snapshot columns
-        if (!colsSelfHelp.contains('fitbit_resting_bpm')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_resting_bpm REAL");
-        if (!colsSelfHelp.contains('fitbit_current_bpm')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_current_bpm REAL");
-        if (!colsSelfHelp.contains('fitbit_hrv_rmssd_ms')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_hrv_rmssd_ms REAL");
-        if (!colsSelfHelp.contains('fitbit_breathing_rate')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_breathing_rate REAL");
-        if (!colsSelfHelp.contains('fitbit_sleep_minutes')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_sleep_minutes REAL");
-        if (!colsSelfHelp.contains('fitbit_sleep_efficiency')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_sleep_efficiency REAL");
-        if (!colsSelfHelp.contains('fitbit_steps')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_steps REAL");
-        if (!colsSelfHelp.contains('fitbit_spo2_avg')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_spo2_avg REAL");
-        if (!colsSelfHelp.contains('fitbit_skin_temp_dev')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_skin_temp_dev REAL");
-        if (!colsSelfHelp.contains('fitbit_active_zone_minutes')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_active_zone_minutes REAL");
-        if (!colsSelfHelp.contains('fitbit_cardio_score')) await db.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_cardio_score REAL");
+        await ensureZhixingActionSchema(db);
       } catch (_) {
-        // ignore
+        // The DAO repeats this idempotent repair before every 知行树 access.
       }
 
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS fitbit_auth (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          user_id TEXT,
-          access_token TEXT,
-          refresh_token TEXT,
-          scope TEXT,
-          expires_at_ms INTEGER
-        )
-      ''');
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS fitbit_cache (
-          cache_key TEXT PRIMARY KEY,
-          endpoint TEXT,
-          date TEXT,
-          json TEXT,
-          updated_at_ms INTEGER
-        )
-      ''');
+      // --- Ensure "Change · Self-help" and Fitbit integration tables exist ---
+      // These CREATE statements are idempotent and safe to run on every open.
+      await _optional('SELF_HELP', () => db.transaction((txn) async {
+        await txn.execute('''
+          CREATE TABLE IF NOT EXISTS self_help_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp_ms INTEGER NOT NULL,
+            stai6_score INTEGER,
+            stai6_prorated REAL,
+            arousal_0_100 REAL,
+            valence_0_100 REAL,
+            demand_0_100 REAL,
+            resources_0_100 REAL,
+            distress_0_100 REAL,
+            bpm REAL,
+            rmssd_ms REAL,
+            signal_quality REAL,
+            -- composite model outputs
+            arousal_0_10 REAL,
+            confidence_0_1 REAL,
+            subjective_index_0_1 REAL,
+            physiological_index_0_1 REAL,
+            model_version TEXT,
+            model_explain TEXT,
+            warnings_json TEXT,
+            -- wearable snapshot (Fitbit, best-effort)
+            fitbit_resting_bpm REAL,
+            fitbit_current_bpm REAL,
+            fitbit_hrv_rmssd_ms REAL,
+            fitbit_breathing_rate REAL,
+            fitbit_sleep_minutes REAL,
+            fitbit_sleep_efficiency REAL,
+            fitbit_steps REAL,
+            fitbit_spo2_avg REAL,
+            fitbit_skin_temp_dev REAL,
+            fitbit_active_zone_minutes REAL,
+            fitbit_cardio_score REAL,
+            zone TEXT,
+            note TEXT
+          )
+        ''');
 
-      // Lightweight key-value storage used by integrated modules for
-      // small records such as prompt overrides, actions and progress.
-      // Some existing user databases may predate this table, so we
-      // ensure it exists on every open instead of relying only on
-      // onCreate/onUpgrade.
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS notify_config (
-          key TEXT PRIMARY KEY,
-          value TEXT
-        )
-      ''');
 
-      await _ensureVoiceLabTables(db);
-      await ensureAiAssistantTables(db);
-      await ensureSemanticConsistencyTables(db);
+        // Ensure new subjective appraisal columns exist (idempotent on upgrades).
+        try {
+          final infoSelfHelp = await txn.rawQuery("PRAGMA table_info(self_help_records)");
+          final colsSelfHelp = infoSelfHelp.map((e) => e['name'] as String).toList();
+          if (!colsSelfHelp.contains('demand_0_100')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN demand_0_100 REAL");
+          if (!colsSelfHelp.contains('resources_0_100')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN resources_0_100 REAL");
+          if (!colsSelfHelp.contains('distress_0_100')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN distress_0_100 REAL");
 
-      // Lightweight telemetry logs for self-help module (PPG / Fitbit / model debugging).
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS self_help_logs (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ts_ms INTEGER NOT NULL,
-          level TEXT,
-          module TEXT,
-          message TEXT,
-          extra_json TEXT
-        )
-      ''');
+          // Composite model columns (idempotent)
+          if (!colsSelfHelp.contains('arousal_0_10')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN arousal_0_10 REAL");
+          if (!colsSelfHelp.contains('confidence_0_1')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN confidence_0_1 REAL");
+          if (!colsSelfHelp.contains('subjective_index_0_1')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN subjective_index_0_1 REAL");
+          if (!colsSelfHelp.contains('physiological_index_0_1')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN physiological_index_0_1 REAL");
+          if (!colsSelfHelp.contains('model_version')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN model_version TEXT");
+          if (!colsSelfHelp.contains('model_explain')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN model_explain TEXT");
+          if (!colsSelfHelp.contains('warnings_json')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN warnings_json TEXT");
 
-    } catch (_) {
-      // ignore: table creation should never break app startup
+          // Fitbit snapshot columns
+          if (!colsSelfHelp.contains('fitbit_resting_bpm')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_resting_bpm REAL");
+          if (!colsSelfHelp.contains('fitbit_current_bpm')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_current_bpm REAL");
+          if (!colsSelfHelp.contains('fitbit_hrv_rmssd_ms')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_hrv_rmssd_ms REAL");
+          if (!colsSelfHelp.contains('fitbit_breathing_rate')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_breathing_rate REAL");
+          if (!colsSelfHelp.contains('fitbit_sleep_minutes')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_sleep_minutes REAL");
+          if (!colsSelfHelp.contains('fitbit_sleep_efficiency')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_sleep_efficiency REAL");
+          if (!colsSelfHelp.contains('fitbit_steps')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_steps REAL");
+          if (!colsSelfHelp.contains('fitbit_spo2_avg')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_spo2_avg REAL");
+          if (!colsSelfHelp.contains('fitbit_skin_temp_dev')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_skin_temp_dev REAL");
+          if (!colsSelfHelp.contains('fitbit_active_zone_minutes')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_active_zone_minutes REAL");
+          if (!colsSelfHelp.contains('fitbit_cardio_score')) await txn.execute("ALTER TABLE self_help_records ADD COLUMN fitbit_cardio_score REAL");
+        } catch (_) {
+          // ignore
+        }
+
+        await txn.execute('''
+          CREATE TABLE IF NOT EXISTS fitbit_auth (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT,
+            access_token TEXT,
+            refresh_token TEXT,
+            scope TEXT,
+            expires_at_ms INTEGER
+          )
+        ''');
+        await txn.execute('''
+          CREATE TABLE IF NOT EXISTS fitbit_cache (
+            cache_key TEXT PRIMARY KEY,
+            endpoint TEXT,
+            date TEXT,
+            json TEXT,
+            updated_at_ms INTEGER
+          )
+        ''');
+
+        // Lightweight telemetry logs for self-help module (PPG / Fitbit / model debugging).
+        await txn.execute('''
+          CREATE TABLE IF NOT EXISTS self_help_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts_ms INTEGER NOT NULL,
+            level TEXT,
+            module TEXT,
+            message TEXT,
+            extra_json TEXT
+          )
+        ''');
+
+      }));
+
+      // The knowledge-schema migration has previously been able to abort the
+      // whole open and close its handle (even when config/history were healthy).
+      // It is atomic and failure-isolated; the repository retries on next use.
+      await _optional('QUOTE_KNOWLEDGE', () => QuoteKnowledgeSchema.ensure(db));
+
+      // Publish the native scheduler contract after the schema has been repaired.
+      // The channel call is bounded and failures cannot close the database.
+      await _publishNativeContract(db, path);
+      return db;
+    } catch (error) {
+      lastOpenFailure = '$stage:${_failureCode(error)}';
+      print('[AppDatabase] open failed: $lastOpenFailure');
+      try { await opened?.close(); } catch (_) {}
+      rethrow;
     }
+  }
 
-    // Ensure critical columns exist in quotes and tasks tables.  Some devices may
-    // have upgraded to a newer database version without running onUpgrade (for
-    // example, if the version number did not change), leaving columns such
-    // as task_type/task_name missing.  To avoid "no column named task_type"
-    // errors during inserts, we detect missing columns here and add them on
-    // first open.  Each ALTER TABLE is wrapped in a try/catch to be idempotent.
+  static Future<void> _publishNativeContract(Database db, String path) async {
     try {
-      final db = _db!;
-      // Quotes table columns to ensure (avoid duplicate-column logs)
-final infoQuotes = await db.rawQuery("PRAGMA table_info(quotes)");
-final colsQuotes = infoQuotes.map((e) => e['name'] as String).toList();
-if (!colsQuotes.contains('task_type'))        await db.execute("ALTER TABLE quotes ADD COLUMN task_type TEXT");
-if (!colsQuotes.contains('task_name'))        await db.execute("ALTER TABLE quotes ADD COLUMN task_name TEXT");
-if (!colsQuotes.contains('theme'))            await db.execute("ALTER TABLE quotes ADD COLUMN theme TEXT");
-if (!colsQuotes.contains('author_name'))      await db.execute("ALTER TABLE quotes ADD COLUMN author_name TEXT");
-if (!colsQuotes.contains('source_from'))      await db.execute("ALTER TABLE quotes ADD COLUMN source_from TEXT");
-if (!colsQuotes.contains('explanation'))      await db.execute("ALTER TABLE quotes ADD COLUMN explanation TEXT");
-if (!colsQuotes.contains('inserted_at'))      await db.execute("ALTER TABLE quotes ADD COLUMN inserted_at TEXT");
-if (!colsQuotes.contains('last_notified_at')) await db.execute("ALTER TABLE quotes ADD COLUMN last_notified_at TEXT");
-if (!colsQuotes.contains('avatar'))           await db.execute("ALTER TABLE quotes ADD COLUMN avatar TEXT");
-// Legacy camelCase columns for backward-compat with older builds
-if (!colsQuotes.contains('taskType'))         await db.execute("ALTER TABLE quotes ADD COLUMN taskType TEXT");
-if (!colsQuotes.contains('taskName'))         await db.execute("ALTER TABLE quotes ADD COLUMN taskName TEXT");
-
-// Configs table columns to ensure
-final infoConfigs = await db.rawQuery("PRAGMA table_info(configs)");
-final colsConfigs = infoConfigs.map((e) => e['name'] as String).toList();
-if (!colsConfigs.contains('recent_hours'))        await db.execute("ALTER TABLE configs ADD COLUMN recent_hours INTEGER DEFAULT 2");
-if (!colsConfigs.contains('overview_threshold')) await db.execute("ALTER TABLE configs ADD COLUMN overview_threshold INTEGER DEFAULT 500");
-if (!colsConfigs.contains('ema_enabled'))     await db.execute("ALTER TABLE configs ADD COLUMN ema_enabled INTEGER DEFAULT 0");
-if (!colsConfigs.contains('esteem_scale'))   await db.execute("ALTER TABLE configs ADD COLUMN esteem_scale INTEGER DEFAULT 100");
-if (!colsConfigs.contains('sses_index'))     await db.execute("ALTER TABLE configs ADD COLUMN sses_index INTEGER DEFAULT 0");
-if (!colsConfigs.contains('baidu_ak'))       await db.execute("ALTER TABLE configs ADD COLUMN baidu_ak TEXT DEFAULT ''");
-if (!colsConfigs.contains('baidu_ak_android')) await db.execute("ALTER TABLE configs ADD COLUMN baidu_ak_android TEXT DEFAULT ''");
-if (!colsConfigs.contains('sport_running_bg')) await db.execute("ALTER TABLE configs ADD COLUMN sport_running_bg TEXT");
-if (!colsConfigs.contains('sport_start_sound')) await db.execute("ALTER TABLE configs ADD COLUMN sport_start_sound TEXT");
-if (!colsConfigs.contains('sport_music_playlist')) await db.execute("ALTER TABLE configs ADD COLUMN sport_music_playlist TEXT");
-if (!colsConfigs.contains('sport_music_mode')) await db.execute("ALTER TABLE configs ADD COLUMN sport_music_mode TEXT DEFAULT 'order'");
-if (!colsConfigs.contains('openrouter_key')) await db.execute("ALTER TABLE configs ADD COLUMN openrouter_key TEXT");
-if (!colsConfigs.contains('mood_card_popup_enabled')) await db.execute("ALTER TABLE configs ADD COLUMN mood_card_popup_enabled INTEGER DEFAULT 1");
-if (!colsConfigs.contains('mood_card_popup_delay_ms')) await db.execute("ALTER TABLE configs ADD COLUMN mood_card_popup_delay_ms INTEGER DEFAULT 5000");
-
-// Emotions table columns to ensure
-final infoEmotions = await db.rawQuery("PRAGMA table_info(emotions)");
-final colsEmotions = infoEmotions.map((e) => e['name'] as String).toList();
-if (!colsEmotions.contains('type'))           await db.execute("ALTER TABLE emotions ADD COLUMN type TEXT");
-
-// Tasks table columns to ensure
-
-      final infoTasks = await db.rawQuery("PRAGMA table_info(tasks)");
-      final colsTasks = infoTasks.map((e) => e['name'] as String).toList();
-      if (!colsTasks.contains('task_uid'))   await db.execute("ALTER TABLE tasks ADD COLUMN task_uid TEXT");
-      if (!colsTasks.contains('name'))       await db.execute("ALTER TABLE tasks ADD COLUMN name TEXT");
-      if (!colsTasks.contains('task_type'))  await db.execute("ALTER TABLE tasks ADD COLUMN task_type TEXT");
-      if (!colsTasks.contains('start_time')) await db.execute("ALTER TABLE tasks ADD COLUMN start_time TEXT");
-      if (!colsTasks.contains('prompt'))     await db.execute("ALTER TABLE tasks ADD COLUMN prompt TEXT");
-      if (!colsTasks.contains('avatar'))     await db.execute("ALTER TABLE tasks ADD COLUMN avatar TEXT");
-      if (!colsTasks.contains('status'))     await db.execute("ALTER TABLE tasks ADD COLUMN status TEXT");
-      if (!colsTasks.contains('last_run_at')) await db.execute("ALTER TABLE tasks ADD COLUMN last_run_at TEXT");
-      // Ensure cursor column exists; used by bulk import tasks for quote navigation
-      if (!colsTasks.contains('cursor'))     await db.execute("ALTER TABLE tasks ADD COLUMN cursor INTEGER DEFAULT 0");
-      // Ensure carousel_order column exists; used by carousel tasks to store play order
-      if (!colsTasks.contains('carousel_order')) await db.execute("ALTER TABLE tasks ADD COLUMN carousel_order TEXT DEFAULT 'desc'");
+      // Only the native scheduler's actual source tables are needed here.
+      // Do not enumerate hundreds of independently managed module tables.
+      final schema = <String, List<String>>{};
+      for (final name in ['configs', 'tasks', 'quotes', 'logs', 'notify_config']) {
+        final cols = await db.rawQuery('PRAGMA table_info($name)');
+        schema[name] = cols.map((c) => c['name'].toString()).toList();
+      }
+      await const MethodChannel('native.scheduler').invokeMethod(
+        'dbInfo', {'dbPath': path, 'version': 5, 'schema': schema},
+      ).timeout(const Duration(seconds: 3));
     } catch (_) {
-      // ignore any errors; missing columns will raise on next upgrade
+      // Android background engines may not register the scheduler channel.
     }
-    await QuoteKnowledgeSchema.ensure(_db!);
-    return _db!;
+  }
+
+  static Future<void> _ensureColumns(
+      DatabaseExecutor db, String table, Map<String, String> definitions) async {
+    final cols = (await db.rawQuery('PRAGMA table_info($table)'))
+        .map((c) => c['name']).toSet();
+    for (final entry in definitions.entries) {
+      if (!cols.contains(entry.key)) {
+        await db.execute('ALTER TABLE $table ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+  }
+
+  // Historical branches share user_version 38 but do not all have identical
+  // columns. Check the actual schema, including equal-version installations.
+  static Future<void> _ensureCoreSchema(Database db) async {
+    await db.transaction((txn) async {
+      await txn.execute('CREATE TABLE IF NOT EXISTS notify_config (key TEXT PRIMARY KEY, value TEXT)');
+      await txn.execute('CREATE TABLE IF NOT EXISTS configs (id INTEGER PRIMARY KEY AUTOINCREMENT, api_key TEXT, model TEXT, endpoint TEXT)');
+      await _ensureColumns(txn, 'configs', const {
+        'api_key': 'TEXT', 'model': 'TEXT', 'endpoint': 'TEXT',
+        'recent_hours': 'INTEGER DEFAULT 2',
+        'overview_threshold': 'INTEGER DEFAULT 500',
+        'auto_report_enabled': 'INTEGER DEFAULT 0',
+        'ema_enabled': 'INTEGER DEFAULT 0',
+        'esteem_scale': 'INTEGER DEFAULT 100',
+        'sses_index': 'INTEGER DEFAULT 0',
+        'location_rules_enabled': 'INTEGER DEFAULT 0',
+        'baidu_ak': "TEXT DEFAULT ''",
+        'baidu_ak_android': "TEXT DEFAULT ''",
+        'movie_token': 'TEXT', 'deepseek_key': 'TEXT',
+        'deepseek_model': "TEXT DEFAULT 'deepseek-v4-pro'",
+        'openrouter_key': 'TEXT', 'sport_running_bg': 'TEXT',
+        'sport_start_sound': 'TEXT', 'sport_music_playlist': 'TEXT',
+        'sport_music_mode': "TEXT DEFAULT 'order'",
+        'sport_music_bg_bindings': 'TEXT',
+        'mood_card_popup_enabled': 'INTEGER DEFAULT 1',
+        'mood_card_popup_delay_ms': 'INTEGER DEFAULT 5000',
+      });
+    });
+    // Legacy quote/task schemas are independent of settings; failures in
+    // either are logged without preventing other modules from reading config.
+    await _optional('QUOTES', () => db.transaction((txn) =>
+        _ensureColumns(txn, 'quotes', const {
+          'quote_uid': 'TEXT', 'task_uid': 'TEXT', 'content': 'TEXT',
+          'notified': 'INTEGER DEFAULT 0', 'created_at': 'INTEGER',
+          'task_type': 'TEXT', 'task_name': 'TEXT', 'theme': 'TEXT',
+          'author_name': 'TEXT', 'source_from': 'TEXT', 'explanation': 'TEXT',
+          'inserted_at': 'TEXT', 'last_notified_at': 'TEXT', 'avatar': 'TEXT',
+          'taskType': 'TEXT', 'taskName': 'TEXT',
+        })));
+    await _optional('TASKS', () => db.transaction((txn) =>
+        _ensureColumns(txn, 'tasks', const {
+          'task_uid': 'TEXT', 'name': 'TEXT', 'type': 'TEXT',
+          'task_type': 'TEXT', 'start_time': 'TEXT', 'prompt': 'TEXT',
+          'avatar': 'TEXT', 'avatar_path': 'TEXT', 'status': 'TEXT',
+          'freq_type': 'TEXT', 'freq_weekday': 'INTEGER',
+          'freq_day_of_month': 'INTEGER', 'freq_custom': 'TEXT',
+          'next_time': 'TEXT', 'scheduled_run_key': 'TEXT',
+          'last_run_at': 'TEXT', 'cursor': 'INTEGER DEFAULT 0',
+          'carousel_order': "TEXT DEFAULT 'desc'",
+        })));
+    await _optional('EMOTIONS', () => db.transaction((txn) =>
+        _ensureColumns(txn, 'emotions', const {'type': 'TEXT'})));
   }
 
   static Future<void> _create(Database db, int version) async {
@@ -358,14 +377,6 @@ if (!colsEmotions.contains('type'))           await db.execute("ALTER TABLE emot
       )
     ''');
 
-    await _ensureVoiceLabTables(db);
-    await ensureAiAssistantTables(db);
-
-    // 火种模块建表（幂等）。
-    await KindlingSchema.createAll(db);
-
-    // 照见模块建表（幂等）。
-    await ZhaojianSchema.createAll(db);
 
     // Self-help measurement records (Change module)
     await db.execute('''
@@ -774,7 +785,7 @@ if (!colsEmotions.contains('type'))           await db.execute("ALTER TABLE emot
   
 
 
-static Future<void> ensureAiAssistantTables(Database db) async {
+static Future<void> ensureAiAssistantTables(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS ai_assistant_conversations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -960,7 +971,7 @@ static Future<void> ensureAiAssistantTables(Database db) async {
   ''');
 }
 
-static Future<void> ensureSemanticConsistencyTables(Database db) async {
+static Future<void> ensureSemanticConsistencyTables(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS semantic_consistency_records (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1010,7 +1021,7 @@ static Future<void> ensureSemanticConsistencyTables(Database db) async {
   ''');
 }
 
-static Future<void> _ensureVoiceLabTables(Database db) async {
+static Future<void> _ensureVoiceLabTables(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS voice_profile (
       id TEXT PRIMARY KEY,
@@ -1105,7 +1116,7 @@ static Future<void> _ensureVoiceLabTables(Database db) async {
 /// Adds a column only if it does not already exist.
 /// This avoids noisy "duplicate column name" errors in SQLiteLog.
 static Future<void> _addColumnIfMissing(
-    Database db, String table, String column, String definition) async {
+    DatabaseExecutor db, String table, String column, String definition) async {
   final info = await db.rawQuery("PRAGMA table_info($table)");
   final cols = info.map((e) => e['name'] as String).toList();
   if (!cols.contains(column)) {
@@ -1274,15 +1285,9 @@ static Future<void> ensureZhixingActionSchema(Database db) async {
 
 static Future<void> _upgrade(Database db, int oldV, int newV) async {
 
-await _ensureVoiceLabTables(db);
-await ensureAiAssistantTables(db);
-await ensureSemanticConsistencyTables(db);
-
-// 火种模块按自己的 schemaVersion 自管迁移（幂等）。
-await KindlingSchema.migrate(db, oldV, newV);
-
-// 照见模块按自己的 schemaVersion 自管迁移（幂等）。
-await ZhaojianSchema.migrate(db, oldV, newV);
+// v39 separates optional feature migrations from the host open. The
+// previous v38 core is repaired against its actual columns after opening.
+if (oldV >= 38) return;
 
 // Add missing columns safely (no duplicate-column logs).
 await _addColumnIfMissing(db, 'quotes', 'task_type', 'TEXT');

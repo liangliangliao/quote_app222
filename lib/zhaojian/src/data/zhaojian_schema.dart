@@ -115,7 +115,7 @@ class ZhaojianSchema {
     'z_item',
   ];
 
-  static Future<void> createAll(Database db) async {
+  static Future<void> createAll(DatabaseExecutor db) async {
     for (final String sql in _ddl) {
       await db.execute(sql);
     }
@@ -129,10 +129,9 @@ class ZhaojianSchema {
   /// 迁移幂等：先补建缺失的表，再按模块自己记录的版本补列。
   /// v2：z_decision 新增 align_json（一致度与难度）。
   /// v3：新增通用条目表 z_item（绳子、小墙、计划等十几类条目共用，按 kind 区分）。
-  static Future<void> migrate(Database db, int oldV, int newV) async {
+  static Future<void> migrate(DatabaseExecutor db, int oldV, int newV) async {
     await createAll(db);
-    final int stored = await storedVersion(db);
-    if (stored < 2 && !await _hasColumn(db, 'z_decision', 'align_json')) {
+    if (!await _hasColumn(db, 'z_decision', 'align_json')) {
       await db.execute('ALTER TABLE z_decision ADD COLUMN align_json TEXT');
     }
     await db.update(
@@ -143,13 +142,13 @@ class ZhaojianSchema {
     );
   }
 
-  static Future<bool> _hasColumn(Database db, String table, String column) async {
+  static Future<bool> _hasColumn(DatabaseExecutor db, String table, String column) async {
     final List<Map<String, Object?>> rows =
         await db.rawQuery('PRAGMA table_info($table)');
     return rows.any((Map<String, Object?> r) => r['name'] == column);
   }
 
-  static Future<int> storedVersion(Database db) async {
+  static Future<int> storedVersion(DatabaseExecutor db) async {
     final List<Map<String, Object?>> rows = await db.query(
       'z_meta',
       where: 'key = ?',
