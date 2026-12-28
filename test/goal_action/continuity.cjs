@@ -48,6 +48,22 @@ for(let i=0;i<2;i++){
 }
 assert.equal(g.experiments.length,1)
 assert.equal(g.events.filter(x=>x.kind==='复盘').length,1)
+g=fresh()
+g.status='paused'
+route('start')
+assert.ok(!g.act.started)
+assert.ok(!launchers(g).includes('data-go="ask"'))
+assert.ok(launchers(g).includes('data-go="one"'))
+g=fresh()
+const trial={appliedTo:g.act.id,feedback:'',change:g.act.first}
+g.experiments.push(trial)
+route('editAct');reschedule()
+assert.equal(trial.appliedTo,g.act.id)
+route('editAct')
+input({an:g.act.name,af:'try something different',ad:day(3),at:'11:30',am:'20',req:g.act.need})
+route('saveAction')
+assert.ok(!trial.appliedTo)
+console.log('PASS paused plans, rescheduling, replaced trial isolation')
 console.log('PASS edit, retry, follow-up, missed appointments, conflicts, proof and review deduplication')
 `)
 const drawer=fs.readFileSync('lib/main.dart','utf8')

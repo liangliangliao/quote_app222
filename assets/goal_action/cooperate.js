@@ -211,6 +211,7 @@ function startPractice(i,pre={}){
  const example={8:['闹钟响后又想继续睡','坐起来，双脚落地'],33:['我说不清项目经历','不看稿试讲一个缺陷案例'],37:['单程通勤不超过30分钟','岗位地址和实际路线'],36:['构造异常输入','项目里的范例用例'],51:['争取合适的工作','避免过长通勤'],25:['早餐后','打开测试文档'],29:['精力不足','离开屏幕休息一会儿']}[i]||[]
  let body=i===60?field('arrDay','到达日期',pre.date||(a.date>=day()?a.date:day(1)),'','date')+field('arrAt',q,pre.at||a.time||'09:00','','time')+pair(field('by',w,pre.y||45,'','number'),field('margin','另留多少分钟？',pre.buffer||15,'','number'))+field('way','到点先做什么？',pre.via||a.first||'','准备材料并出发')+'<p class="muted slim">保存后可开启系统提醒，语音闹钟需单独设置。</p>':
  field('bx',q+(choice?'（选填）':''),x0||'',example[0]||'写一条具体内容')+field('by',w+(choice?'（选填）':''),y0||'',example[1]||'用自己的话填写')
+ if(i===51)body=btn('带入意志之镜已选路线','mirrorChoice','soft gap')+btn('打开意志之镜','original:51','text')+body
  if(choice)body+=field('bound','我一定要保留的条件',pre.rule??p.rule??'','例如，单程通勤不超过30分钟')+selector('leadMode','这次想优先做什么？',[['verify','先核实条件，再投入'],['compare','先比较不同的备选'],['sample','条件满足后先做小样']],pre.mode||p.mode)+field('maxTime','第一步预留多少分钟？（可选）',pre.mins||p.mins||'','例如，15','number')+`<div class="ctas">${link('维持原计划','close') }${link('暂时放下','pause') }${link('先不设条件','clearPolicy')}</div>`
  if([15,17,24,34,40,42,45,50,55].includes(i))body+=field('btest','下次怎样验证？（选填）',pre.test||'','写一条能观察的变化')
  if(i===59)body+=field('maxTime','本次预计用时（分钟）',pre.mins||5,'','number')
@@ -341,8 +342,10 @@ function bindChange(g,a){
  const b=pending.changeBridge
  if(!b||!sameStage(g,b)||edge(35)!==40)return
  const change=a.first||b.change
+ // Edited instructions are a new local experiment, not evidence for the old trial.
+ const tal=b.tal?.original===change&&a.name===b.targetName?b.tal:undefined
  if(b.reference){a.reference=b.reference;log('选择知识实践',b.reference.title,b.reference.source+' · '+change,{reference:b.reference})}
- const x={id:uid(),act:b.act,appliedTo:a.id,change,test:b.test,k:b.k||'change',feedback:'',source:b.source,lessonId:b.lessonId}
+ const x={id:uid(),act:b.act,appliedTo:a.id,tal,change,test:b.test,k:b.k||'change',feedback:'',source:b.source,lessonId:b.lessonId}
  g.experiments.unshift(x)
  recordBridge(g,b,'原来 · '+b.baseline+'。改为 · '+change+'。验证 · '+x.test,b.source)
 }
@@ -384,7 +387,11 @@ function handleTeam(cmd,k){
  case 'practice':startPractice(+k);break
  case 'previewBridge':previewBridge();break
  case 'acceptBridge':applyBridge();break
- case 'reviseBridge':if(activeBridge(goal()))startPractice(bridge.id,{...bridge.input,source:bridge.source});break
+ case 'reviseBridge':if(activeBridge(goal())){
+   const {id,input,source,tal,reference}=bridge
+   startPractice(id,{...input,source})
+   if(bridge?.id===id)Object.assign(bridge,{tal,reference})
+ }break
  case 'gapCheck':if(activeBridge(goal()))startPractice(53,{x:bridge.actual,source:bridge.source});break
  case 'conditionPlan':if(activeBridge(goal()))routeList('switch',asPolicy(bridge.needs,'verify',49,{via:bridge.input.y}),{...bridge,ids:[37,49,48]});break
  case 'clearPolicy':routeList('switch',null);break

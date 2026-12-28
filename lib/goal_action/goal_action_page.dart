@@ -10,6 +10,7 @@ import '../services/notification_service.dart';
 import '../utils/simple_bus.dart';
 import 'journey_store.dart';
 import 'journey_services.dart';
+import 'practice_links.dart';
 
 class GoalActionPage extends StatefulWidget {
   const GoalActionPage(
@@ -209,13 +210,19 @@ class _GoalActionPageState extends State<GoalActionPage>
             await widget.openModule(id, m['name'] as String);
           }
           result = true;
+        case 'mirror':
+          result = await mirrorChoice(context);
+        case 'tal':
+          result = await reviewWithTal(context, m);
+        case 'talResult':
+          await sendTalResult(m);
+          result = true;
         case 'forecast':
-          await Navigator.of(context).push(MaterialPageRoute<void>(
+          result = await Navigator.of(context).push(MaterialPageRoute<String>(
               builder: (_) => EvidenceGrowthActionPredictionPage(
                   dao: services.growth,
                   initialAction: m['action'] as String,
                   initialNotes: m['notes'] as String)));
-          result = true;
         case 'home':
           SimpleBus.navHome();
           return;

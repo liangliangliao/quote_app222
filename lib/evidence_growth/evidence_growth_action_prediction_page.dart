@@ -3212,6 +3212,14 @@ class _EvidenceGrowthActionPredictionPageState
             _reportCard(),
             _outcomeCard(),
             _improvementCard(),
+            if (widget.initialAction.isNotEmpty && result['plan'] == widget.initialAction)
+              for (final change in growthStrings(growthMap(result['improvement_scenario'])['changes']).take(3))
+                ListTile(
+                  leading: const Icon(Icons.playlist_add_check_circle_outlined),
+                  title: Text(change),
+                  subtitle: const Text('带回知行，预览一个改变实验'),
+                  onTap: busy ? null : () => Navigator.of(context).pop(change),
+                ),
             ExpansionTile(title: const Text('全部诊断证据与模型明细'), children: [
               _summaryCard(), _factorDetails(), _secondaryDetails(),
             ]),

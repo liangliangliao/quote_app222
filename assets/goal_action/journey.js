@@ -55,11 +55,13 @@ function welcomePage(){
  <section class="panel gap">${item('接着以前的目标做','从六模块证据成长、向己目标导师选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
 }
 function launchers(g){
+ if(isClosed(g)||g.status==='paused')return btn('解决单个问题','one','min','help')
  return `<div class="line wrap toolsbar">${btn('帮我想办法','ask','min','bulb')}${btn('解决单个问题','one','min','help')}${!isClosed(g)&&!g.demo?btn(g.alerts?'提醒已开':'开启提醒','alerts','min','clock'):''}</div>`
 }
 function extraSupport(g){
  if(!allowedToAct(g)||activeHelp(g)||g.hold||disposition(g))return ''
  return `<section class="panel gap"><div class="line wrap"><h2>这一步需要什么帮助？</h2>${link('行动地图','tab:tools')}</div>
+ ${lastFact(g)&&!lastFact(g).tal&&db.use&&!g.demo&&!unmet(g)?item('从这次结果做深度复盘','带入原计划和实际结果，使用失败复盘学习卡','deepReview:'+lastFact(g).id,'sprout'):''}
  ${g.status!=='next'?item('检查行动能否落地','把这一步、时间与限制带入六模块的行动预测','forecast','target'):''}
  ${item('参考一个方法',db.use?'检索成长知识库或本人保存的复盘卡，选择要试的一步':'知识参考已关闭。可按需开启。',db.use?'book':'settings','log','sea')}
  ${item('条件变了','机会已过、收到拒绝、需要恢复或重新选择','timing','route','orange')}</section>`
@@ -102,6 +104,7 @@ async function originalPage(id){
   {id,name:r.name,origin:g.origin||''})
  if(!ok||sheetVersion!==ver||!sameStage(goal(),token)||goal().act.id!==token.act)return
  if(!r.to||!allowedToAct(g))return
+ if(forecast)return startPractice(34,{x:g.act.first||g.act.name,y:ok,test:g.act.proof,source:'prediction'})
  show('回到「'+short(g.act.name,20)+'」',hint(esc(forecast?'查看判断中的关键条件，选择一个准备验证的改变。':r.out),'可以带回的内容')+
   field('carry','我决定采用的内容','','可用自己的话写，也可以完全跳过','area')+
   '<p class="muted">原模块的私人记录不会自动复制，打开页面不计为已完成。</p>', '预览对当前行动的影响','carry:'+(forecast?34:id),'不采用')
@@ -269,6 +272,9 @@ function verifyFinish(g){
 function serviceRoute(cmd,k){
  const g=goal()
  switch(cmd){
+ case 'mirrorChoice':useMirror().catch(handleError);break
+ case 'deepReview':talReview(k).catch(handleError);break
+ case 'sendTal':talResult(k).catch(handleError);break
  case 'demo':db.welcome=false;finish('这是示例，数据仅在本机。','today');break
  case 'persist':store();break
  case 'importGoals':show('接着以前的目标做',item('六模块证据成长','读取已有旅程和验收标准','loadSource:growth','sprout')+item('向己 · 智能目标导师','读取目标及尚在执行的行动','loadSource:mentor','target'));break
@@ -311,4 +317,45 @@ function serviceRoute(cmd,k){
  default:return false
  }
  return true
+}
+
+async function useMirror(){
+ const g=goal(),act=g.act,ver=sheetVersion
+ const r=await invoke('mirror')
+ if(!r||ver!==sheetVersion||goal()!==g||act!==g.act)return
+ startPractice(51,{x:r.yes||r.name,y:r.no,rule:r.condition||g.policy?.rule||'',mode:'verify'})
+ if(bridge?.id===51 && r.first){
+   const input=$('#by')
+   if(input)input.closest('label').insertAdjacentHTML('afterend',hint(esc(r.first),'意志之镜中的第一步'))
+ }
+}
+function talControls(g,e){
+ if(!e.result||!db.use||isClosed(g)||g.demo)return ''
+ if(e.tal)return e.talSent?small('已更新学习卡','green'):btn('把这次观察写回学习卡','sendTal:'+e.id,'soft')
+ if(!allowedToAct(g)||g.hold||activeHelp(g)||unmet(g))return ''
+ return link('用失败复盘学习卡继续','deepReview:'+e.id)
+}
+async function talReview(id){
+ const g=goal(),e=g.events.find(x=>x.id===id),ver=sheetVersion,token=stampScope(g)
+ if(!e||!db.use||!allowedToAct(g)||g.demo||g.hold||unmet(g))return
+ const t=await invoke('tal',{goal:g.id,id:e.id,expected:e.expected||e.what,observed:e.observed||e.kind})
+ if(!t||ver!==sheetVersion||!sameStage(goal(),token)||goal().act.id!==token.act)return
+ const adopted=g.experiments.find(x=>x.tal?.trial===t.trial&&t.trial)
+ if(adopted||!t.trial||['pause','exit'].includes(t.choice)){
+   show('复盘已保留',hint(esc(t.lesson||'本次记录可在失败复盘学习卡中查看。'))+
+     (adopted?hint(esc(adopted.change),'已安排过这次改变'):'')+
+     (t.choice==='pause'?btn('暂停当前目标','pause'):t.choice==='exit'?btn('重新审视目标','manage:'+g.id):'')+btn('维持当前安排','close','soft'))
+   return
+ }
+ startPractice(34,{x:e.observed||e.what,y:'当'+t.when+'，'+t.change,test:t.test,source:e.id})
+ if(bridge?.id===34){
+  bridge.targetName=g.act.name
+  bridge.tal={event:t.event,trial:t.trial,original:'当'+t.when+'，'+t.change}
+ }
+}
+async function talResult(id){
+ const g=goal(),e=g.events.find(x=>x.id===id)
+ if(!db.use||!e?.tal||e.talSent||!e.did||isClosed(g)||g.demo)return
+ await invoke('talResult',{id:e.id,...e.tal})
+ e.talSent=true;finish('观察已写回原来的学习卡','log')
 }
