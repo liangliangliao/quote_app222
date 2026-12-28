@@ -63,6 +63,43 @@ import '../failure_module/tal/tal_failure_change.dart';
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({super.key});
 
+  // Preserve the existing diary PIN check. Resolve modules by name, not the
+  // position of a filtered or reordered discovery card.
+  static Future<void> openForJourney(GlobalKey key, String name) async {
+    final state = key.currentState;
+    if (state is! _DiscoverPageState || !state.mounted) throw StateError('发现之旅尚未就绪');
+    if (name == '写日记') {
+      await state._openDiaryFromDiscover();
+      return;
+    }
+    final Widget page = switch (name) {
+      '失败 · 复盘 · 改变' => const TalReflectionPage(),
+      '当下心情与情绪分析' => const MoodInsightsPage(),
+      '成为自己 · Self OS' => const SelfOsHomePage(),
+      '六模块证据成长' => const EvidenceGrowthHomePage(),
+      'Belief Mentor' => const BeliefMentorHomePage(),
+      '向己 · 智能目标导师' => const XiangjiGoalMentorPage(),
+      '向己 · 未来军师' => const XiangjiFutureStrategistHomePage(),
+      '火种' => const KindlingHostPage(),
+      '意志之镜' => const WillMirrorModulePage(),
+      '美丽的敌人' => const EnemyHostPage(),
+      '照见' => const ZhaojianHostPage(),
+      '知行树 · 智能行动成长' => const ZhixingTreeHomePage(),
+      '改变 · 心理自助' => const ChangeSelfHelpPage(),
+      '心理健康体检 · 幸福课23讲' => const MentalHealthCheckupPage(),
+      '心理量表测评中心' => const ScaleCenterPage(),
+      '愿景与目标' => const VisionGoalPage(),
+      '生理赋能' => const PhysicalEnhancementPage(),
+      '语音闹钟' => const VoiceAlarmPage(),
+      '听音乐' => const GlobalMusicPage(),
+      '看电影' => const MovieRankingPage(),
+      '看宇宙' => const SpaceExplorerPage(),
+      _ => throw ArgumentError('未知模块'),
+    };
+    await Navigator.of(state.context).push(CupertinoPageRoute<void>(builder: (_) => page));
+  }
+
+
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
 }
@@ -2490,7 +2527,7 @@ Widget _buildEmotionPieChart() {
     if (!ok || !mounted) return;
     try { await DiaryDao().ensureSchema(); } catch (_) {}
     if (!mounted) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DiaryNotebookListPage(
           key: ValueKey('discover_diary_${DateTime.now().microsecondsSinceEpoch}'),

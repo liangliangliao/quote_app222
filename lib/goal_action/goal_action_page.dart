@@ -1,0 +1,278 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import '../data/db.dart';
+import '../evidence_growth/evidence_growth_action_prediction_page.dart';
+import '../evidence_growth/evidence_growth_home_page.dart';
+import '../services/notification_service.dart';
+import '../utils/simple_bus.dart';
+import 'journey_store.dart';
+import 'journey_services.dart';
+
+class GoalActionPage extends StatefulWidget {
+  const GoalActionPage(
+      {super.key, required this.active, required this.openModule});
+  final bool active;
+  final Future<void> Function(int, String) openModule;
+  @override
+  State<GoalActionPage> createState() => _GoalActionPageState();
+}
+
+class _GoalActionPageState extends State<GoalActionPage>
+    with WidgetsBindingObserver {
+  final store = JourneyStore(AppDatabase.instance);
+  final services = JourneyServices();
+  WebViewController? controller;
+  int revision = 0;
+  bool loaded = false, busy = false, failed = false;
+  Future<void> updates = Future.value();
+  Document? saved;
+  int generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService.journeyLink.addListener(_follow);
+    if (widget.active) _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    NotificationService.journeyLink.removeListener(_follow);
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant GoalActionPage old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) {
+      if (controller == null && !failed) {
+        _load();
+      } else if (loaded) {
+        _refresh();
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && loaded && widget.active)
+      _refresh();
+  }
+
+  void _refresh() {
+    _send('refresh', null);
+    _follow();
+    updates = updates.then((_) => _sync(true));
+  }
+
+  Future<void> _sync(bool force) async {
+    try {
+      if (saved != null) await services.syncAlerts(saved!, force: force);
+    } catch (_) {
+      _send('warn', '本机记录已保存，但系统提醒更新失败。请检查通知权限和系统限制。');
+    }
+  }
+
+  void _follow() {
+    final link = NotificationService.journeyLink.value;
+    if (mounted && widget.active && loaded && link != null) {
+      NotificationService.journeyLink.value = null;
+      _send('open', link);
+    }
+  }
+
+  Future<void> _send(String kind, Object? data) async {
+    if (!mounted || controller == null) return;
+    try {
+      final arg = base64.encode(utf8.encode(jsonEncode([kind, data])));
+      await controller!.runJavaScript("window.receiveHost('$arg')");
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> _load() async {
+    if (busy) return;
+    busy = true;
+    loaded = false;
+    final epoch = ++generation;
+    try {
+      await updates;
+      final snapshot = await store.read();
+      revision = snapshot.$1;
+      saved = snapshot.$2;
+      if (!mounted) return;
+      final web = WebViewController();
+      await web.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await web.setNavigationDelegate(
+          NavigationDelegate(onNavigationRequest: (request) {
+        final u = Uri.tryParse(request.url);
+        return u != null &&
+                u.scheme == 'file' &&
+                u.path.endsWith('/flutter_assets/assets/goal_action/index.html')
+            ? NavigationDecision.navigate
+            : NavigationDecision.prevent;
+      }, onWebResourceError: (error) {
+        if (error.isForMainFrame == true && mounted && generation == epoch)
+          setState(() => failed = true);
+      }));
+      await web.addJavaScriptChannel('GoalHost', onMessageReceived: (message) {
+        if (mounted && generation == epoch) _message(message.message, epoch);
+      });
+      if (!mounted) return;
+      setState(() => controller = web);
+      await web.loadFlutterAsset('assets/goal_action/index.html');
+      Future.delayed(const Duration(seconds: 15), () {
+        if (mounted && generation == epoch && !loaded)
+          setState(() => failed = true);
+      });
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    } finally {
+      busy = false;
+    }
+  }
+
+  Future<void> _message(String raw, int epoch) async {
+    var command = '';
+    String? request;
+    try {
+      final m = jsonDecode(raw) as Document;
+      command = m['cmd'] as String;
+      request = m['request'] as String?;
+      if (command == 'ready') {
+        if (loaded) return;
+        await _send('bootstrap', saved);
+        if (!mounted || generation != epoch) return;
+        setState(() => loaded = true);
+        _refresh();
+        return;
+      }
+      if (command == 'save') {
+        updates = updates.then((_) async {
+          try {
+            final doc = m['doc'] as Document;
+            revision = await store.save(revision, doc);
+            saved = doc;
+            await _send('saved', m['seq']);
+            await _sync(false);
+          } catch (_) {
+            await _send('saveError', m['seq']);
+          }
+        });
+        return;
+      }
+      if (!widget.active || !loaded) return;
+      Object? result;
+      switch (command) {
+        case 'records':
+          result = await services.records(m['kind'] as String);
+        case 'permission':
+          result = await services.requestAlerts();
+        case 'copy':
+          await Clipboard.setData(ClipboardData(text: m['text'] as String));
+          result = true;
+        case 'ai':
+          final prompt = m['question'] as String;
+          final allowed = await showDialog<bool>(
+              context: context,
+              builder: (c) => AlertDialog(
+                      title: const Text('发送给当前配置的 AI？'),
+                      content: SingleChildScrollView(
+                          child:
+                              Text('只发送下列内容和求解指令。请检查是否有不想分享的信息。\n\n$prompt')),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(c, false),
+                            child: const Text('取消')),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: const Text('确认发送'))
+                      ]));
+          if (allowed == true) {
+            result = await services.advise(prompt, m['problem'] == true);
+          }
+        case 'module':
+          final id = m['id'] as int;
+          if (id < 1 || id > 63 || [19, 20, 21].contains(id))
+            throw ArgumentError();
+          final source = m['origin'] as String? ?? '';
+          if (id == 46 && source.startsWith('growth-')) {
+            await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => EvidenceGrowthHomePage(
+                    initialTrialId: 'journey:${source.substring(7)}')));
+          } else {
+            await widget.openModule(id, m['name'] as String);
+          }
+          result = true;
+        case 'forecast':
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => EvidenceGrowthActionPredictionPage(
+                  dao: services.growth,
+                  initialAction: m['action'] as String,
+                  initialNotes: m['notes'] as String)));
+          result = true;
+        case 'home':
+          SimpleBus.navHome();
+          return;
+        default:
+          return;
+      }
+      if (mounted && epoch == generation)
+        await _send('reply', {'request': request, 'result': result});
+    } catch (_) {
+      if (mounted && epoch == generation)
+        await _send('reply', {
+          'request': request,
+          'error': command == 'ai'
+              ? 'AI 方案暂不可用。请检查设置和网络，或重新生成。仍可使用本地路线。'
+              : '暂时无法读取或打开，原记录已保留，请稍后重试。'
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (controller == null && !widget.active) return const SizedBox.shrink();
+    return PopScope<Object?>(
+        canPop: !widget.active,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && widget.active) {
+            if (loaded && !failed) {
+              _send('back', null);
+            } else {
+              SimpleBus.navHome();
+            }
+          }
+        },
+        child: SafeArea(
+            bottom: false,
+            child: failed
+                ? Center(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('知行暂时未能打开，未清除本地记录。'),
+                    FilledButton(
+                        onPressed: () {
+                          setState(() {
+                            failed = false;
+                            controller = null;
+                          });
+                          _load();
+                        },
+                        child: const Text('重新加载'))
+                  ]))
+                : Stack(children: [
+                    if (controller != null)
+                      Positioned.fill(
+                          child: WebViewWidget(
+                              key: ObjectKey(controller),
+                              controller: controller!)),
+                    if (!loaded)
+                      const Center(child: CircularProgressIndicator())
+                  ])));
+  }
+}

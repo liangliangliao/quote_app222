@@ -1,3 +1,4 @@
+import 'goal_action/goal_action_page.dart';
 import 'services/ai_request_audit.dart';
 import 'quote_knowledge/runtime.dart';
 import 'diary/diary_theme.dart';
@@ -261,6 +262,15 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> {
   int _idx = 0;
+  final _journeyDiscoveryKey = GlobalKey();
+
+  Future<void> _openJourneyModule(int id, String name) async {
+    if (id > 41) {
+      return DiscoverPage.openForJourney(_journeyDiscoveryKey, name);
+    }
+    final entry = _drawerEntries().firstWhere((item) => item.title == name);
+    await Navigator.of(context).push(MaterialPageRoute(builder: entry.pageBuilder));
+  }
   bool _historyGraphActive = false;
   final _settingsKey = GlobalKey<SettingsPageState>();
   int _drawerStyleSeed = DateTime.now().microsecondsSinceEpoch;
@@ -321,7 +331,7 @@ class _RootShellState extends State<RootShell> {
   }
 
   Future<void> _handleSelectTab(int i) async {
-    if (!mounted || i < 0 || i >= 5) return;
+    if (!mounted || i < 0 || i >= 6) return;
     setState(() { _idx = i; });
     try { SimpleBus.navIndex.value = i; } catch (_) {}
     if (i == 0) { try { SimpleBus.pokeHome(); } catch (_) {} }
@@ -658,7 +668,7 @@ class _RootShellState extends State<RootShell> {
             );
           } catch (_) {}
           // Another cold-start callback may already have opened the exact growth route.
-          if (!handled && !NotificationService.hasOpenEvidenceGrowthNotification) {
+          if (!handled && !NotificationService.hasOpenEvidenceGrowthNotification && _idx != 5) {
             SimpleBus.navHome();
           }
         }
@@ -677,7 +687,7 @@ class _RootShellState extends State<RootShell> {
     // Listen for navigation requests (e.g., notification taps)
     SimpleBus.navIndex.addListener(() {
       final i = SimpleBus.navIndex.value;
-      if (i >= 0 && i < 5 && i != _idx) {
+      if (i >= 0 && i < 6 && i != _idx) {
         setState(() { _idx = i; });
         try { SimpleBus.navIndex.value = i; } catch (_) {}
         if (i == 0) { try { SimpleBus.pokeHome(); } catch (_) {} }
@@ -953,11 +963,12 @@ class _RootShellState extends State<RootShell> {
     final pages = [
       const HomePage(),
       HistoryPage(onGraphChanged: (value) {if (mounted && value != _historyGraphActive) setState(() => _historyGraphActive = value);}),
-      const DiscoverPage(),
+      DiscoverPage(key: _journeyDiscoveryKey),
       TasksPage(active: _idx == 3, openEditor: (task) async {
         await _settingsKey.currentState?.openTaskEditor(task);
       }),
       SettingsPage(key: _settingsKey),
+      GoalActionPage(active: _idx == 5, openModule: _openJourneyModule),
     ];
     final baseEntries = _drawerEntries();
     final randomizedEntries = _drawerEntriesInRandomOrder(baseEntries, _drawerStyleSeed);
@@ -1191,6 +1202,11 @@ class _RootShellState extends State<RootShell> {
                   icon: Icon(Icons.settings_outlined),
                   selectedIcon: Icon(Icons.settings_rounded),
                   label: '设置',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.track_changes_outlined),
+                  selectedIcon: Icon(Icons.track_changes),
+                  label: '知行',
                 ),
               ],
               onDestinationSelected: (i) {

@@ -105,6 +105,7 @@ flutter:
       fonts:
         - asset: assets/fonts/LiuJianMaoCao-Regular.ttf
   assets:
+    - assets/goal_action/
     - assets/journey/
     - assets/interactive_image/touch.wav
     - assets/settings/

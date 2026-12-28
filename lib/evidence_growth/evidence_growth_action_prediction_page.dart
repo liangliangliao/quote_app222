@@ -19,10 +19,13 @@ class EvidenceGrowthActionPredictionPage extends StatefulWidget {
     super.key,
     required this.dao,
     this.journey,
+    this.initialAction = "",
+    this.initialNotes = "",
   });
 
   final EvidenceGrowthDao dao;
   final GrowthJourney? journey;
+  final String initialAction, initialNotes;
 
   @override
   State<EvidenceGrowthActionPredictionPage> createState() =>
@@ -75,7 +78,11 @@ class _EvidenceGrowthActionPredictionPageState
 
   void _prefill() {
     final j = widget.journey;
-    if (j == null) return;
+    if (j == null) {
+      plan.text = widget.initialAction;
+      notes.text = widget.initialNotes;
+      return;
+    }
     final actionApps = growthRows(j.data['knowledge_applications'])
         .where((a) => a['stage'] == 'ACTION' && a['state'] != 'WITHDRAWN')
         .toList();

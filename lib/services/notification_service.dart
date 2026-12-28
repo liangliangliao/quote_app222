@@ -97,7 +97,18 @@ class NotificationService {
     return true;
   }
 
+  static final journeyLink = ValueNotifier<String?>(null);
+  static bool _openJourney(String? payload) {
+    if (payload == null || !payload.startsWith('goal-action/')) return false;
+    _launchFromNotif = false;
+    _pendingPayload = null;
+    journeyLink.value = payload;
+    SimpleBus.navIndex.value = 5;
+    return true;
+  }
+
   static Future<void> handleNotificationPayload(String? payload) async {
+    if (_openJourney(payload)) return;
     if (await _tryNavigateSelfOs(payload)) return;
     if (await _tryNavigateWillMirror(payload)) return;
     if (await _tryNavigateKindling(payload)) return;
@@ -505,6 +516,7 @@ class NotificationService {
         try {
           await NotificationService.markLaunchedFromNotification(p);
         } catch (_) {}
+        if (_openJourney(p)) return;
         if (await NotificationService._tryNavigateSelfOs(p)) {
           return;
         } else if (await NotificationService._tryNavigateWillMirror(p)) {
