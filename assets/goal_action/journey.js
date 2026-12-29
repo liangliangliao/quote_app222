@@ -32,7 +32,7 @@ function receiveHost(data){
  if(kind==='saved' && val>=savedSeq){savedSeq=val;if(val===saveSeq){local=true;if(hostWarning.startsWith('保存失败'))hostWarning=''}}
  if(kind==='saveError'&&val===saveSeq){local=false;hostWarning='保存失败，离开前请点页面下方重试或在设置中导出记录。'}
  if(kind==='warn')hostWarning=val
- if(kind==='refresh'&&!D.open)draw()
+ if(kind==='refresh'&&!D.open){draw();if(booted&&!db.welcome)sourceWatch(goal())}
  if(kind==='back'){
   if(D.open)close()
   else if(tab!=='today')goTo('today')
@@ -40,10 +40,10 @@ function receiveHost(data){
  }
  if(kind==='open'){
   const [,gid,aid,stamp]=val.split('/'),g=db.goals.find(x=>x.id===gid)
-  if(!g||isClosed(g)||!g.alerts||g.status==='paused')return notify('这个提醒已失效')
+  if(!g||isClosed(g)||!g.alerts||g.sourceWarning||g.status==='paused'||(v2Blocked(g)&&aid===g.act.id))return notify('这个提醒已失效')
   const f=g.follows?.find(x=>x.id===aid),a=f||g.act
   const h=g.help?.id===aid?g.help:null
-  if((!h&&a.id!==aid)||Number(stamp)!==+new Date((h?h.restDay:a.date)+'T'+(h?h.restAt:a.time)))return notify('计划已经调整，原提醒失效')
+  if((!h&&!f&&(!['active','wait'].includes(g.status)||g.hold||g.act.started||unmet(g)||g.help))||(!h&&a.id!==aid)||Number(stamp)!==+new Date((h?h.restDay:a.date)+'T'+(h?h.restAt:a.time)))return notify('计划已经调整，原提醒失效')
   if(D.open)return notify('请先完成当前编辑，再从我的目标查看提醒。')
   db.id=g.id;db.welcome=false;finish('已定位到这次安排','today')
   if(f)route('news:'+f.id)
@@ -52,7 +52,7 @@ function receiveHost(data){
 }
 function welcomePage(){
  return `<section class="hero intro"><span class="label">知行 · 目标与行动</span><h1>想让哪件事<br>真正发生？</h1><p class="hin">写下一个愿望，选好第一步。<br>过程中遇到困难，我们再一起调整。</p><div class="ctas">${btn('创建我的目标','new','primary','plus')}${btn('先看求职示例','demo')}</div></section>
- <section class="panel gap">${item('接着以前的目标做','从六模块证据成长、向己目标导师选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
+ <section class="panel gap">${item('接着以前的目标做','从向己、六模块、待办、未来军师或知行树选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
 }
 function launchers(g){
  if(isClosed(g)||g.status==='paused')return btn('解决单个问题','one','min','help')
@@ -71,9 +71,10 @@ function handleError(err){notify(err.message||'操作未完成，已保留原计
 async function alerts(){
  const g=goal(),enabled=g.alerts
  if(!enabled){
+  if(g.sourceWarning)return sourceRefresh(g)
   const ok=await invoke('permission')
   if(!ok)return notify('请在系统设置中允许通知')
-  if(goal()!==g||isClosed(g)||g.status==='paused')return
+  if(goal()!==g||g.sourceWarning||isClosed(g)||g.status==='paused')return
  }
  g.alerts=!enabled;hostWarning=''
  finish(g.alerts?'仅提醒有明确时间的未来行动及跟进。系统可能延迟。':'已关闭这个目标的提醒')
@@ -85,16 +86,11 @@ async function loadPrevious(kind){
   const rows=await invoke('records',{kind})
   if(ver!==sheetVersion)return
   sourceRows=rows
-  show('选择以前的目标',hint('只带入你选择的内容，原数据保持不变。相同来源再次选择时回到已有目标。')+
-   (rows.map((r,i)=>item(r.title,r.standard||r.action,'sourceGoal:'+i,'flag')).join('')||'<p>暂无可用目标</p>')+link('返回','importGoals'))
+  show('选择以前的目标',hint('选择后可修改。再次选择会核对同一来源的版本，原记录不会自动改动。')+
+   (rows.map((r,i)=>item(r.title,[r.standard,sourceKeyText(r)].filter(Boolean).join(' · '),'sourceGoal:'+i,'flag')).join('')||'<p>暂无可带入的记录。私密旅程和已结束的目标留在原模块。</p>')+link('返回','importGoals'))
  }catch(e){if(ver===sheetVersion)show('暂时读不到目标',hint(esc(e.message))+link('重试','importGoals'))}
 }
-function pickPrevious(i){
- const r=sourceRows[i],g=db.goals.find(x=>x.origin===r.key)
- if(g){db.id=g.id;db.welcome=false;return finish('已找到原先带入的目标','today')}
- pending={title:r.title,standard:r.standard,why:r.why,source:r}
- createGoal()
-}
+function pickPrevious(i){sourceImport(i)}
 async function originalPage(id){
  const g=goal(),token=stampScope(g),ver=sheetVersion
  const forecast=id===0
@@ -217,15 +213,20 @@ function saveProblem(){
  if(entry.result==='已解决')return finish('已记录你的解决方法')
  show('问题仍可继续',hint(esc(entry.fact||entry.step))+item('换一个办法','带着上一次的观察重新求解','problemAgain:0','bulb')+item('先保存，稍后再试','回到“解决单个问题”可继续','close','clock'))
 }
-function isLate(a){return a.fixed&&a.date&&a.time&&!a.started&&Date.parse(a.date+'T'+a.time)<Date.now()&&a.lateAllowed!==a.date+'T'+a.time}
+function isLate(a,now=Date.now()){
+ const slot=goal()?.slot
+ const deadline=slot&&slot.act===a.id&&!slot.block&&slot.departAt?slot.departAt:Date.parse(a.date+'T'+a.time)
+ return a.fixed&&a.date&&a.time&&!a.started&&deadline<now&&a.lateAllowed!==a.date+'T'+a.time
+}
 function collisions(a,gid){
  if(!a.date||!a.time)return []
  const t=Date.parse(a.date+'T'+a.time)
  return db.goals.filter(g=>!g.demo&&g.id!==gid&&!isClosed(g)&&g.status!=='paused').flatMap(g=>
-  [...(['active','wait'].includes(g.status)&&!g.hold?[g.act]:[]),...(g.follows||[])].filter(b=>{
+  [...(['active','wait'].includes(g.status)&&!g.hold&&!v2Blocked(g)?[g.act]:[]),...(g.follows||[])].filter(b=>{
     if(!b.time||!b.date)return false
     const start=Date.parse(b.date+'T'+b.time)
-    return t<start+60000*b.mins&&start<t+60000*a.mins
+    const end=g.slot?.act===b.id&&g.slot.arriveAt?g.slot.arriveAt:start
+    return t<end+60000*b.mins&&start<t+60000*a.mins
   }).map(b=>g.title+' · '+b.time+' '+b.name))
 }
 function confirmSlot(a){
@@ -277,7 +278,7 @@ function serviceRoute(cmd,k){
  case 'sendTal':talResult(k).catch(handleError);break
  case 'demo':db.welcome=false;finish('这是示例，数据仅在本机。','today');break
  case 'persist':store();break
- case 'importGoals':show('接着以前的目标做',item('六模块证据成长','读取已有旅程和验收标准','loadSource:growth','sprout')+item('向己 · 智能目标导师','读取目标及尚在执行的行动','loadSource:mentor','target'));break
+ case 'importGoals':sourceMenu();break
  case 'loadSource':loadPrevious(k);break
  case 'sourceGoal':pickPrevious(+k);break
  case 'original':originalPage(+k).catch(handleError);break

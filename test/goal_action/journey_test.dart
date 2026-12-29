@@ -28,6 +28,38 @@ Document sample() => {
 void main() {
   sqfliteFfiInit();
 
+  test('blocked travel silences only its own action; stale origin silences all',
+      () {
+    final doc = sample(), g = doc['goals'][0] as Document;
+    final slot = {'act': 'a1', 'block': 'limit'};
+    g['slot'] = slot;
+    g['follows'] = [
+      {'id': 'f1', 'date': '2031-01-05', 'time': '15:00'}
+    ];
+    Map<String, DateTime> reminders() => desiredAlerts(doc, DateTime(2031));
+    expect(reminders().keys.single, startsWith('goal-action/g1/f1/'));
+    slot['block'] = '';
+    expect(reminders(), hasLength(2));
+    g['sourceWarning'] = 'current source changed';
+    expect(reminders(), isEmpty);
+    g.remove('sourceWarning');
+    g['slot'] = {'act': 'old', 'block': 'unknown'};
+    expect(reminders(), hasLength(2));
+  });
+
+  test('calendar counts intervals and excludes touching or invalid events', () {
+    expect(
+        countOverlaps([
+          {'startMs': 1, 'endMs': 10},
+          {'startMs': 5, 'endMs': 15},
+          {'startMs': 20, 'endMs': 25},
+          {'startMs': 5, 'endMs': 25},
+          {'startMs': 15, 'endMs': 15},
+          {'startMs': 15, 'endMs': null},
+        ], 10, 20),
+        2);
+  });
+
   test(
       'reopen retains state, stale writes and duplicate imports cannot overwrite user data',
       () async {

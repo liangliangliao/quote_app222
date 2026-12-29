@@ -7,7 +7,7 @@ import '../evidence_growth/evidence_growth_knowledge.dart';
 import '../evidence_growth/evidence_growth_models.dart';
 import '../failure_module/fp_dao.dart';
 import '../services/unified_ai_service.dart';
-import '../xiangji_goal_mentor/xiangji_dao.dart';
+import 'journey_sources.dart';
 import 'journey_store.dart';
 
 class JourneyServices {
@@ -55,44 +55,13 @@ class JourneyServices {
     _schedule = signature;
   }
 
-  Future<List<Document>> records(String kind) async {
-    if (kind == 'mentor') {
-      final dao = XiangjiGoalMentorDao();
-      final goals = await dao.allGoals();
-      final rows = <Document>[];
-      for (final g in goals) {
-        final step = await dao.currentStep(g.id);
-        final active = step != null &&
-            step.goalVersionId == g.versionId &&
-            ['ready', 'in_progress'].contains(step.status);
-        rows.add({
-          'key': 'mentor-${g.id}',
-          'title': g.originalText,
-          'standard': g.successDefinition,
-          'why': g.whyText,
-          'version': g.versionId,
-          if (active) ...{
-            'action': step.actionText,
-            'first': step.smallerVariant,
-            'proof': step.evidenceRule
-          }
-        });
-      }
-      return rows;
-    }
-    if (kind == 'growth') {
-      return [
-        for (final g in await growth.journeys.list())
-          if (!g.terminal)
-            {
-              'key': 'growth-${g.id}',
-              'title': g.title,
-              'standard': g.contract['criterion'] ?? '',
-              'why': g.contract['goal'] ?? '',
-              'action': g.plan['strategy'] ?? '',
-              'version': g.version
-            }
-      ];
+  final _sources = JourneySources();
+
+  Future<Document> writeSourceFeedback(Document m) => _sources.writeFeedback(m);
+
+  Future<List<Document>> records(String kind, {String? origin}) async {
+    if (kind != 'memory' && kind != 'knowledge') {
+      return _sources.list(kind, origin: origin);
     }
     if (kind == 'memory') {
       final dao = FpDao();
@@ -109,7 +78,6 @@ class JourneyServices {
           }
       ];
     }
-    if (kind != 'knowledge') throw ArgumentError();
     return [
       for (final n in EvidenceGrowthKnowledge.nodes)
         {

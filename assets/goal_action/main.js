@@ -32,7 +32,7 @@ const label=g=>({active:g.act.started?'行动中':'进行中',wait:'等待反馈
 function store(){
  if(embedded){if(booted){db.schema=1;postHost({cmd:'save',seq:++saveSeq,doc:db});persistence()}return}
  try{localStorage.setItem(key,JSON.stringify(db));local=true}catch{local=false}}
-function log(kind,what,note='',extra={}){let g=goal(),ev={id:uid(),kind,what,note,at:Date.now(),rev:g.rev,act:g.act.id,stage:g.steps[g.at]?.name,...extra};g.events.unshift(ev);return ev}
+function log(kind,what,note='',extra={}){let g=goal(),ev={id:uid(),kind,what,note,at:Date.now(),rev:g.rev,act:g.act.id,stage:g.steps[g.at]?.name,objectId:fulfillment(g).objectId,...extra};g.events.unshift(ev);return ev}
 function notify(t){clearTimeout(toastTimer);$('#toast').textContent=t;$('#toast').className='show';toastTimer=setTimeout(()=>$('#toast').className='',2900)}
 function fail(t,ok=false){const e=$('#error');if(!e){notify(t);return}e.style.color=ok?'#166659':'';e.innerText=t;e.scrollIntoView({block:'nearest'})}
 function close(){sheetVersion++;pending={};D.close();D.innerHTML=''}
@@ -70,9 +70,9 @@ function home(g){
  if(s==='next'){title='下一步由你决定';first='已记录「'+a.name+'」的结果。';buttons=btn('安排下一步','nextAct','primary','plus')+btn('回顾这次行动','review','','log')+btn('核对目标','complete','text');meta=small('等待你安排')}
  if(s==='paused'||isClosed(g)){title=s==='paused'?'目标已暂停':s==='done'?'达成了，留住这段经验':'这个目标已结束';first=s==='done'?g.outcome:'上次进展和尝试均已保留。';meta=small(label(g),s==='done'?'green':'gray');buttons=btn('查看历程','tab:log','primary','log')+btn(s==='paused'?'继续目标':'重新打开','resume','','play')+btn('新建目标','new','text')}
  const h=activeHelp(g)
- return `${h?helpHero(g,h):statusHero(g)||`<section class="hero">${switcher(g)}<h1>${esc(title)}</h1><div class="meta">${meta}</div>${first?`<div class="hin">${s==='active'?'先做这一步　':''}${esc(first)}</div>`:''}<div class="ctas">${buttons}</div></section>
+ return `${h?helpHero(g,h):slotHero(g)||statusHero(g)||`<section class="hero">${switcher(g)}<h1>${esc(title)}</h1><div class="meta">${meta}</div>${first?`<div class="hin">${s==='active'?'先做这一步　':''}${esc(first)}</div>`:''}<div class="ctas">${buttons}</div></section>
  `}
- ${stageBar(g)}${contextualNext(g)}${todayAssist(g)}${remainingLine(g)}${followPanel(g)}
+ ${stageBar(g)}${actionDesk(g)}${contextualNext(g)}${todayAssist(g)}${remainingLine(g)}${followPanel(g)}
  ${x&&!isClosed(g)&&!h?`<div class="line gap hint wrap"><div><strong>这次要验证的改变</strong>${esc(x.change)}</div>${btn('记录效果','effect:'+x.id,'min')}</div>`:''}
  <div class="columns"><section class="panel"><div class="line panelTop"><h2>目标路线</h2>${link('查看完整计划','detail')}</div>
  <div class="line"><div class="goal-name">${esc(g.title)}</div><div class="progress"><b>${counts(g)}</b> / ${g.steps.length} 阶段</div></div>${progress(g)}${road(g,true)}</section>
@@ -101,7 +101,7 @@ function tools(g){
  return `<div class="tools"><div class="tiles">${[['map','主线与分支'],['index','63 个入口'],['kb','知识参考'],['all','更多练习']].map(([k,n])=>chip(n,'list:'+k,subtab===k)).join('')}</div><div class="gap"></div>`+
  (subtab==='map'?mapPage(g):subtab==='all'?`<div class="grid">${utility.map(t=>item(...t,'tile',' ')).join('')}</div><p class="muted gap">所有工具都关联当前目标。选择哪些方法、是否改变计划，由你决定。</p>`:
  subtab==='kb'?`<section class="panel"><div class="line wrap"><h2>可选的知识参考</h2>${btn(db.use?'关闭参考':'开启参考','toggle','min')}</div><p class="muted slim">以下为方法转述，不是原文。只在你主动选择时带入目标。</p></section><div class="grid gap">${db.use?methods.map((m,i)=>item(m[0],m[1]+' · '+m[2],'method:'+i,'log','orange','tile')).join(''):hint('知识参考已关闭。你仍然可以手动创建目标、记录行动和复盘。')}</div>`:
- `<section class="panel"><h2>原来的功能现在用在哪里？</h2><p class="muted slim">每个入口列出适用条件。53 项可用本地草稿试走一种协作，其余 7 项独立、3 项预留。原 APP 的历史、完整课程、同步和系统提醒未迁移。</p>
+ `<section class="panel"><h2>原来的功能现在用在哪里？</h2><p class="muted slim">每个入口列出适用条件。选择一项具体操作，查看对当前行动的影响。原生读写需本人选择。7 项独立使用，3 项预留。</p>
  <div class="gap"><input class="inp" type="search" aria-label="搜索旧模块" id="search" placeholder="搜索模块，如「意志」「复盘」" value="${esc(terms)}"></div>
  <div class="tiles slim">${['全部','左侧菜单','发现之旅'].map((t,i)=>chip(t+' '+[63,41,22][i],'source:'+i,which===t)).join('')}</div><div id="matches" class="gap"></div></section>`)+'</div>'
 }
@@ -185,7 +185,9 @@ function adopt(){
  keepFollow(g);stopClock(g.act);log('保留原计划',g.route,g.steps.map(s=>(s.done?'✓ ':'· ')+s.name).join('\n')+'\n原行动 · '+g.act.name);g.rev++}
  g.route=name;g.steps=steps.map(name=>({name,done:!!$('#inherit')?.checked&&pending.routePick==='edit'&&g.steps.some(s=>s.name===name&&s.done)}))
  const here=g.steps.findIndex(s=>!s.done);g.at=here<0?steps.length-1:here
- delete g.help;delete g.remaining;delete g.hold;g.act=a;g.status='active';g.policy=pending.policy||null;pendingPlan(g);log(fresh?'选择路线':'调整路线',name,steps.join(' · ')+'\n先做 · '+a.name)
+ delete g.help;delete g.remaining;delete g.hold;g.act=a;g.status='active';g.policy=pending.policy||null;pendingPlan(g)
+ if(fresh&&pending.source)sourceBound(g,pending.source)
+ log(fresh?'选择路线':'调整路线',name,steps.join(' · ')+'\n先做 · '+a.name)
  pending={};finish(fresh?'目标已建立，行动由你开始':'已更新计划，原记录已保留','today')
 }
 function detail(){
@@ -196,7 +198,7 @@ function detail(){
  <div class="line gap"><h3>${esc(g.route)}</h3>${link('换条路线','plan')}</div>${progress(g)}${road(g)}
  <div class="sep"></div><h3>${g.status==='next'||isClosed(g)?'上次行动':'当前行动'}</h3><p class="slim">${esc(g.act.name)}</p><p class="muted">${esc(readable(g.act.date))} ${esc(g.act.time)} · 预计 ${g.act.mins} 分钟</p>
  ${g.act.proof?`<p class="muted slim">完成依据 · ${esc(g.act.proof)}</p>`:''}
- <div class="ctas">${isClosed(g)?btn('重新打开','resume','primary'):btn('调整计划','changePlan','soft')+btn('核对目标','complete','primary')}${link('管理目标','manage:'+g.id)}</div>`)
+ <div class="ctas">${isClosed(g)?btn('重新打开','resume','primary'):btn('调整计划','changePlan','soft')+btn('核对目标','complete','primary')}${!isClosed(g)?link('核验方式与对象','flow:settings'):''}${link('管理目标','manage:'+g.id)}</div>`)
 }
 function stage(i){
  let g=goal(),s=g.steps[i],example=suggestions.get(s.name)
@@ -239,6 +241,9 @@ function saveAct(){
  if(pending.clearWindow&&a.date+'T'+a.time<day()+'T'+new Date().toTimeString().slice(0,5))return fail('这个时间已经过去了，请确认新的安排。')
  if(pending.clearWindow){delete g.remaining;delete g.help}
  if(!edit||pending.clearWindow)delete g.hold
+ if(edit&&g.slot?.act===old.id&&(a.date!==old.date||a.time!==old.time||a.name!==old.name)){
+    delete g.slot;delete old.travel;delete old.cue
+ }
  if(edit){if(a.need===old.need&&a.name===old.name)a.checked=old.checked;a.id=old.id;a.elapsed=old.elapsed;a.started=old.started;if(activeHelp(g))g.help.parent=a.name}
  if(!edit&&pending.actionMode!=='follow')keepFollow(g)
  if(pending.stage!=null)g.at=pending.stage
@@ -306,7 +311,7 @@ function saveResult(){
  if(db.use&&ex?.tal&&ex.tal.original===a.first&&e.did&&k!==2&&note&&['有帮助','没有帮助','还说不清'].includes(v('evalChange'))){
    e.tal={...ex.tal,fact:note,effect:({'有帮助':'helped','没有帮助':'not_helped','还说不清':'unclear'})[v('evalChange')]}
  }
- reportCondition(g,a,e,k);reflectResult(g,a,e,k,ex);cueFeedback(g,a,e)
+ reportCondition(g,a,e,k);reflectResult(g,a,e,k,ex);cueFeedback(g,a,e);fieldSnapshot(g,a,e)
  if(activeHelp(g)){log('直接记录原行动',a.name,'没有自动判断所选办法的效果。',{guided:true});delete g.help}
  delete g.remaining
  if(wait&&k===3)g.hold={key:'window',act:a.id}
@@ -320,7 +325,7 @@ function saveResult(){
  const done=counts(g)===g.steps.length
  show('结果已记入目标',`${hint(esc(note||a.name),what)}
  <p class="muted gap">${k===2?'保留之前的进展。下次回看时间为 '+esc(vTemp(g.act))+'。可在今日行动开启提醒。':k>=3?'一次结果只说明这次的情况。可以先休息，或看看哪里能调整。':done?'阶段已完成，请核对最初的达成标准。':'行动完成和目标达成分别确认。你可以继续、换路，或先停一下。'}</p>
- <div class="gap"></div>${talControls(g,e)}${offerExperience(e)}${k===2?item('回到今天','保留这个跟进安排','close','today','','tile'):k>=3?item(focusData(g).label,focusData(g).why,focusData(g).cmd,'help','orange','tile'):done?item('核对目标成果',g.standard,'complete','flag','sea','tile'):item('安排下一步',g.steps[g.at].name,k===1?'remainder':'nextAct','plus','','tile')}
+ <div class="gap"></div>${addResultLinks(g,e)}${talControls(g,e)}${offerExperience(e)}${k===2?item('回到今天','保留这个跟进安排','close','today','','tile'):k>=3?item(focusData(g).label,focusData(g).why,focusData(g).cmd,'help','orange','tile'):done?item('核对目标成果',g.standard,'complete','flag','sea','tile'):item('安排下一步',g.steps[g.at].name,k===1?'remainder':'nextAct','plus','','tile')}
  ${k===3?item('先照顾状态','先恢复，稍后决定是否复盘','guide:rest','heart','sea','tile'):k===4?item('条件有变化','错过时段、精力不足、重新考虑意愿','timing','clock','sea','tile'):item('复盘这一次','选择一项改变，看看下次有没有用','review:'+e.id,'sprout','sea','tile')}
  ${k===4&&!wait?item('重新安排这一步','保留动作，调整时间','retry','today','','tile'):k===3&&!wait?item('处理具体困难','查看相关条件和解决办法','block','today','','tile'):''}
  ${k!==2&&!done?`<div class="ctas">${link('核对目标','complete')}${link('先停在这里','close')}</div>`:''}`)
@@ -330,7 +335,7 @@ function complete(){
  let g=goal()
  show('确认目标达成',`<h3>${esc(g.title)}</h3><div class="gap">${hint(esc(g.standard),'最新约定的标准')}</div>
  ${g.standard==='待补充达成标准'?`<div class="slim">${link('先补充达成标准','edit')}</div>`:''}
- ${checks(g).map((x,i)=>field('criterion'+i,'依据 · '+x,'','填写与这一项直接相关的事实')).join('')}
+ ${fulfilFields(g)}
  ${disposition(g)||unmet(g)||g.hold||g.status==='wait'||awaitingReply(g)||g.act.checkRule&&g.act.decision!=='met'?hint('原来选择的条件还未通过。若有其他路径，请写清新的依据。','仍需核实','warn')+field('alternative','其他达成途径及确认经过','','例如，后来得到另一家单位的确认','area'):''}
  ${field('outcome','用一句话写下现实中的成果','','哪件事已经发生，能说明这个目标达成了？','area')}
  <label class="label gap"><input type="checkbox" id="reached">我已核对标准，确认达成。</label><p class="muted slim">已经跳过的阶段不会自动标为完成。</p>`,'确认达成','finishGoal','还没达成')
@@ -448,6 +453,9 @@ document.addEventListener('change',e=>{if(e.target.id==='conditionState'){
 }})
 function route(str){
  let [cmd,k]=str.split(':'),g=goal(),a=g.act
+ if(cmd==='flow')return flowDispatch(k)
+ if(v2Blocked(g)&&['start','live','clock','editAct','guide','retry','mark','nextAct','forstage','changePlan','saveAction','plan','applyEx','practice','forecast','ask','block','result','record'].includes(cmd))return route('flow:slot')
+ if(sourceDispatch(cmd,k)||fieldDispatch(cmd,k)||pathDispatch(cmd,k))return
  if(outsideAct(cmd))return
  if(serviceRoute(cmd,k))return
  if(handleTeam(cmd,k)||guardRoute(cmd,k)||customRoutes(cmd,k)||callHelp(cmd,k))return
@@ -511,7 +519,7 @@ function route(str){
  case 'effect':{let x=g.experiments.find(e=>e.id===k);show('改变有效吗？',hint(esc(x.test),x.change)+'<label class="label gap"><input type="checkbox" id="didUse">我确实试过这项改变</label><p class="muted slim">还没试过可直接取消，保留为待验证。</p>'+field('effect','实际发生了什么？','','有用、无效或还不确定，都可以保留。','area'),'保存效果','saveEffect:'+k);break}
  case 'saveEffect':{let x=g.experiments.find(e=>e.id===k);if(!$('#didUse').checked)return fail('还没试过不评价效果，可以取消并保留待验证。');if(!v('effect'))return fail('请先记下实际观察。');x.feedback=v('effect');log('验证改变',x.change,x.feedback);finish('已保留这条经验');break}
  case 'complete':complete();break
- case 'finishGoal':if(g.standard==='待补充达成标准')return fail('请先补充达成标准。');if(!v('outcome')||!$('#reached').checked)return fail('请写下成果并亲自确认。');if(!verifyFinish(g))return;stopClock(a);g.outcome=v('outcome');delete g.help;delete g.remaining;g.status='done';log('目标达成',g.title,[g.outcome,...g.acceptance.rows.map(x=>x.criterion+' · '+x.observed),g.acceptance.alternative].filter(Boolean).join('\n'),{acceptance:g.acceptance});finish('已确认成果，保留全部尝试','today');break
+ case 'finishGoal':if(g.standard==='待补充达成标准')return fail('请先补充达成标准。');if(!v('outcome')||!$('#reached').checked)return fail('请写下成果并亲自确认。');if(!fulfilCheck(g)||!verifyFinish(g))return;snapshotFulfilment(g);stopClock(a);g.outcome=v('outcome');delete g.help;delete g.remaining;g.status='done';log(g.acceptance.kind==='explore'?'探索结束':'目标达成',g.title,[g.outcome,g.acceptance.choice,g.acceptance.basis,...g.acceptance.rows.map(x=>x.criterion+' · '+x.observed),g.acceptance.alternative].filter(Boolean).join('\n'),{acceptance:g.acceptance});finish('已确认成果，保留全部尝试','today');break
  case 'pause':stopClock(a);if(g.status!=='paused')g.prev=g.status;g.status='paused';log('自主选择','暂停目标');finish('已暂停，原进度保留','today');break
  case 'resume':g.status=g.status==='paused'&&g.prev?g.prev:'active';g.prev='';log('自主选择','重新打开目标');finish('已恢复原目标','today');break
  case 'end':show('结束这个目标？',field('reason','此刻的理由（可选）','','可以随时重新打开。','area'),'结束并保留','endIt');break

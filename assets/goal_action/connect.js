@@ -189,6 +189,7 @@ function compareHelp(){
  ${d.lastUpdate?`<p class="slim">上一步 · ${esc(d.lastUpdate)}</p>`:''}
  ${d.original&&d.original!==d.fact?`<p class="muted slim">最初遇到的情况 · ${esc(d.original)}</p>`:''}
  <div class="priority"><strong>先处理 · ${gate[0]}</strong><p>${gate[4]}</p>${pathOf(gate[3])}<small>${gate[5]}</small></div>
+ ${d.picks.length===1?btn('从具体功能选择办法','pathV2:'+d.picks[0],'soft gap','compass'):''}
  ${fitting(d,g)}<p class="muted slim">本地建议，先试一个办法。其他困难会保留。</p>
  ${d.picks.length>1?`<div class="slim line wrap">${d.picks.map(k=>small(cue(k))).join('')}${link('修改选择','pickAgain')}</div>`:''}
  <div class="gap">${fresh.slice(0,2).map(card).join('')}</div>

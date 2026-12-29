@@ -1,6 +1,6 @@
 // Run with node verify-flow.cjs. Exercise the static prototype's state transitions without a network.
 const vm = require('node:vm'), assert = require('node:assert/strict'), fs = require('node:fs')
-const script = ['data','connect','links','cooperate','journey','main'].map(n=>fs.readFileSync('assets/goal_action/'+n+'.js','utf8')).join('\n')
+const script = Array.from(fs.readFileSync('assets/goal_action/index.html','utf8').matchAll(/<script src="([^"]+)\.js"/g),m=>m[1]).map(n=>fs.readFileSync('assets/goal_action/'+n+'.js','utf8')).join('\n')
 const fields={}, stub={addEventListener(){}, querySelector(){return {focus(){}}}, showModal(){},close(){},scrollIntoView(){},style:{}}
 const storage={}
 const globals={document:{addEventListener(){},querySelector(s){return fields[s]||(['#app','#bar','#bottom','#dlg','#toast','#error'].includes(s)?stub:null)}},setInterval(){},setTimeout(){},clearTimeout(){},assert,fields,structuredClone,console,localStorage:{getItem(k){return storage[k]},setItem(k,v){storage[k]=v}}}

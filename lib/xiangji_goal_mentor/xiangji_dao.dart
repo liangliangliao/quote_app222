@@ -451,6 +451,12 @@ class XiangjiGoalMentorDao {
     }
     await _addColumnIfMissing(
       db,
+      'xiangji_checkins',
+      'confirmed_source_event',
+      'TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
       'xiangji_local_books',
       'mime_type',
       "TEXT NOT NULL DEFAULT ''",
@@ -1290,9 +1296,12 @@ class XiangjiGoalMentorDao {
     required String userText,
     required String evidenceType,
     required String evidenceSummary,
+    // Supplied only for an externally confirmed, replay-safe observation.
+    String? confirmedSourceEvent,
   }) async {
-    if (goal.state != XiangjiGoalState.active ||
-        (step.status != 'ready' && step.status != 'in_progress')) {
+    if (confirmedSourceEvent == null &&
+        (goal.state != XiangjiGoalState.active ||
+         (step.status != 'ready' && step.status != 'in_progress'))) {
       throw StateError(
         'CHECKIN_NOT_ALLOWED:${goal.state.value}/${step.status}',
       );
@@ -1306,10 +1315,42 @@ class XiangjiGoalMentorDao {
     final db = await _database();
     final now = DateTime.now().millisecondsSinceEpoch;
     return db.transaction<int>((txn) async {
+      if (confirmedSourceEvent != null) {
+        if (confirmedSourceEvent.isEmpty) throw ArgumentError('Missing event');
+        final previous = await txn.rawQuery('''
+          SELECT e.id,e.goal_id,c.step_id,c.result_type,c.user_text
+          FROM xiangji_checkins c
+          JOIN xiangji_growth_evidence e ON e.checkin_id=c.id
+          WHERE c.confirmed_source_event=?
+        ''', [confirmedSourceEvent]);
+        if (previous.isNotEmpty) {
+          final row = previous.single;
+          if (row['goal_id'] != goal.id || row['step_id'] != step.id ||
+              row['user_text'] != userText.trim() ||
+              row['result_type'] != resultType) {
+            throw StateError('CHECKIN_STALE');
+          }
+          return row['id'] as int;
+        }
+        final current = await txn.rawQuery('''
+          SELECT s.id FROM xiangji_goals g
+          JOIN xiangji_daily_steps s ON g.id=s.goal_id
+          WHERE g.id=? AND g.current_version_id=? AND g.status='active'
+            AND s.goal_version_id=g.current_version_id
+            AND s.status IN ('ready','in_progress')
+          ORDER BY s.created_at_ms DESC,s.id DESC LIMIT 1
+        ''', [goal.id, goal.versionId]);
+        if (current.isEmpty || current.single['id'] != step.id ||
+            goal.state != XiangjiGoalState.active) {
+          throw StateError('CHECKIN_STALE');
+        }
+      }
       final checkinId = await txn.insert(
         'xiangji_checkins',
         <String, Object?>{
           'step_id': step.id,
+          if (confirmedSourceEvent != null)
+            'confirmed_source_event': confirmedSourceEvent,
           'result_type': resultType,
           'user_text': userText.trim(),
           'blocker_type': resultType == 'blocked' ? 'user_reported' : null,
@@ -1330,7 +1371,7 @@ class XiangjiGoalMentorDao {
           'evidence_type': evidenceType,
           'user_original_text': userText.trim(),
           'ai_summary': evidenceSummary,
-          'confirmed_at_ms': null,
+          'confirmed_at_ms': confirmedSourceEvent == null ? null : now,
           'created_at_ms': now,
         },
       );

@@ -1,0 +1,16 @@
+.desk{margin:16px 0;border-radius:18px;background:#fff;border:1px solid #dbe7ec;padding:15px 19px 16px;overflow-wrap:anywhere}
+.desk .line{align-items:center}
+.deskLabel{color:#176660;font-weight:650;font-size:.9rem;flex:1;min-width:115px}
+.deskAdvice{color:#354e6a;margin:6px 0 10px;font-size:.92rem}
+.deskActions,.deskLinks{display:flex;align-items:stretch;flex-wrap:wrap;gap:7px}
+.deskMeasure{margin:6px 0 11px;background:#f3f8f9;padding:4px 10px;border-radius:8px}
+.deskActions>.btn{border-color:#d9e3f6;font-size:.87rem;min-height:39px;flex:1 1 auto}
+.deskActions>.btn:last-child{color:#0d6864;background:#edf8f6;border-color:#e4f1f0}
+.deskLinks{border-top:1px solid #e3eaf4;margin-top:12px;padding-top:5px}
+.deskLinks>.item{flex:1 1 300px;padding-block:11px;border:0}
+.deskLinks>.item strong{font-size:.95rem}
+.proofRow{padding:15px 0;border-bottom:1px solid #dfe9f1}
+.proofRow b{flex:1;min-width:130px}.proofRow p{white-space:pre-line}
+.proofRow .text{margin:5px 14px 0 0}
+.sheetBody label input[type=checkbox]{accent-color:#1e6c69}
+@media(max-width:540px){.desk{margin-block:12px;padding:12px}.deskActions>.btn{font-size:.85rem;padding:8px 10px}.deskLinks>.item{padding:8px 0}.deskAdvice{font-size:.88rem}}

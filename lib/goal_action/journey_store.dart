@@ -3,6 +3,14 @@ import 'package:sqflite_common/sqlite_api.dart';
 
 typedef Document = Map<String, dynamic>;
 
+/// Project only a count to the WebView. Adjacent appointments do not overlap.
+int countOverlaps(List<Document> events, int start, int end) {
+  return events.where((event) {
+    final from = event['startMs'], to = event['endMs'];
+    return from is int && to is int && to > from && from < end && to > start;
+  }).length;
+}
+
 /// The journal, actions, checks and routing decisions must commit together.
 /// Keeps the host DB version unchanged. Never replace a damaged or newer record.
 class JourneyStore {
@@ -65,6 +73,7 @@ Map<String, DateTime> desiredAlerts(Document state, DateTime now) {
   final alerts = <String, DateTime>{};
   for (final g in (state['goals'] as List).cast<Document>()) {
     if (g['alerts'] != true ||
+        (g['sourceWarning'] as String? ?? '').isNotEmpty ||
         g['demo'] == true ||
         const ['done', 'closed', 'paused'].contains(g['status'])) continue;
     void add(Document a, {bool recovery = false}) {
@@ -78,9 +87,15 @@ Map<String, DateTime> desiredAlerts(Document state, DateTime now) {
     }
 
     final a = g['act'] as Document;
+    final slot = g['slot'];
+    final blocked = slot is Map &&
+        slot['act'] == a['id'] &&
+        slot['block'] is String &&
+        (slot['block'] as String).isNotEmpty;
     if (g['help'] != null) {
       add(g['help'] as Document, recovery: true);
-    } else if (const ['active', 'wait'].contains(g['status']) &&
+    } else if (!blocked &&
+        const ['active', 'wait'].contains(g['status']) &&
         g['hold'] == null &&
         a['started'] == null &&
         (a['need'] == null || a['need'] == '' || a['checked'] == true) &&

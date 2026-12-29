@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../behavior_tracking/behavior_tracking_external_sources.dart';
 import '../data/db.dart';
 import '../evidence_growth/evidence_growth_action_prediction_page.dart';
 import '../evidence_growth/evidence_growth_home_page.dart';
 import '../services/notification_service.dart';
 import '../utils/simple_bus.dart';
+import 'field_links.dart';
 import 'journey_store.dart';
 import 'journey_services.dart';
 import 'practice_links.dart';
@@ -171,7 +173,30 @@ class _GoalActionPageState extends State<GoalActionPage>
       Object? result;
       switch (command) {
         case 'records':
-          result = await services.records(m['kind'] as String);
+          result = await services.records(m['kind'] as String,
+              origin: m['origin'] as String?);
+        case 'sourceFeedback':
+          await updates;
+          if (!mounted || generation != epoch) return;
+          result = await services.writeSourceFeedback(m);
+        case 'fieldV2':
+          await updates;
+          if (!mounted || generation != epoch) return;
+          result = await fieldLinks(m, context: context);
+        case 'fieldCalendar':
+          final start = m['start'] as int, end = m['end'] as int;
+          if (end <= start ||
+              end - start > const Duration(days: 3).inMilliseconds) {
+            throw ArgumentError('Invalid appointment interval');
+          }
+          if (await BehaviorTrackingNativeBridge.hasCalendarPermission() ||
+              await BehaviorTrackingNativeBridge.requestCalendarPermission()) {
+            final events =
+                await BehaviorTrackingNativeBridge.queryCalendarEvents(
+                    DateTime.fromMillisecondsSinceEpoch(start),
+                    DateTime.fromMillisecondsSinceEpoch(end));
+            result = countOverlaps(events, start, end);
+          }
         case 'permission':
           result = await services.requestAlerts();
         case 'copy':
