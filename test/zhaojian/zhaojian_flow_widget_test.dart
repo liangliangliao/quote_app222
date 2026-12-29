@@ -8,7 +8,6 @@ import 'package:quote_app/zhaojian/src/data/zhaojian_dao.dart';
 import 'package:quote_app/zhaojian/src/domain/analysis.dart';
 import 'package:quote_app/zhaojian/src/domain/controller.dart';
 import 'package:quote_app/zhaojian/src/ui/nav.dart';
-import 'package:quote_app/zhaojian/src/zhaojian_oracle.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// 一个只靠脚本回答的 AI 引擎，用来验证界面对 AI 结果的接入，不碰网络。
@@ -179,11 +178,17 @@ void main() {
       await tapText(tester, '主线与假设');
       await typeInto(tester, '例：我在人情面前容易心软', '我在人情面前容易心软');
       await tapText(tester, '加入检验');
+      // The database runs on the real event loop. Wait for each committed
+      // count so the next tap cannot race the previous read-modify-write.
+      await settle(tester, until: find.textContaining('支持 0 次'));
       expect(find.textContaining('待验证'), findsOneWidget);
       await tapText(tester, '＋支持一次');
+      await settle(tester, until: find.textContaining('支持 1 次'));
       await tapText(tester, '＋支持一次');
+      await settle(tester, until: find.textContaining('支持 2 次'));
       expect(find.textContaining('待验证'), findsOneWidget);
       await tapText(tester, '＋支持一次');
+      await settle(tester, until: find.textContaining('支持 3 次'));
       expect(find.textContaining('被行为支持'), findsWidgets);
       final List<ZHypothesis> hs = await dbCall(tester, () => ZhaojianDao(db).allHypotheses());
       expect(hs.single.status, 1);

@@ -473,6 +473,25 @@ void main() {
       expect(c.revealed.single.actual, 'a');
     });
 
+    test('leaving during a hypothesis write preserves the record without notifying a disposed page', () async {
+      final ZhaojianController c =
+          ZhaojianController(db: db, oracle: const LocalZhaojianOracle());
+      final int hid = await c.addHypothesis('跨页核对', '');
+      int callbacks = 0;
+      c.addListener(() => callbacks++);
+      final Future<void> writing = c.bumpHypothesis(hid, 'sup');
+      c.dispose();
+      await writing;
+      expect(callbacks, 0);
+
+      final ZhaojianController reopened =
+          ZhaojianController(db: db, oracle: const LocalZhaojianOracle());
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.hypotheses.single.id, hid);
+      expect(reopened.hypotheses.single.sup, hasLength(1));
+    });
+
     test('three supports flip a hypothesis to supported', () async {
       final ZhaojianController c =
           ZhaojianController(db: db, oracle: const LocalZhaojianOracle());
