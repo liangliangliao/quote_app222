@@ -49,7 +49,7 @@ const workCapability=(key,source)=>btn(esc(workOperationLabel(key)),'handoff:'+k
 function workStage(g){
  const n=focusData(g),a=g.act
  if(['paused','ended','done','wait','pending','verify'].includes(n.key))return {key:n.key,cmd:n.cmd,ops:[]}
- if(v2Blocked(g))return {key:'window',cmd:'flow:slot',ops:['37.tree','49.2']}
+ if(v2Blocked(g)&&!['decision','capacity','declined'].includes(n.key))return {key:'window',cmd:'flow:slot',ops:['37.tree','49.2']}
  const ready=a.started?[]:a.ifThen?['8.work','9.2']:[]
  const by={
   prereq:['37.tree','49.2'], window:['37.tree','49.2'],
@@ -77,8 +77,18 @@ function workReceiptOps(g,r){
  }
  if(['declined','reject'].includes(stage.key))return r.module===48?[]:['48.6']
  if(r.module===49||r.operation==='37.tree')return [] // structured native transitions below
- if(r.kind==='fact')return ['42.2','46.7'].filter(k=>Number(k.split('.')[0])!==r.module)
- if(r.kind==='review')return ['35.1','48.6'].filter(k=>Number(k.split('.')[0])!==r.module)
+ // A received observation is not necessarily an action outcome. Do not
+ // manufacture failure or another experiment merely because a record exists.
+ if(r.kind==='fact'){
+  const keys=stage.key==='attempted'?['42.2','46.7']:
+    ['partial','confirm','next'].includes(stage.key)?['46.7','40.work']:[]
+  return keys.filter(k=>Number(k.split('.')[0])!==r.module)
+ }
+ if(r.kind==='review'){
+  const keys=['attempted','change'].includes(stage.key)?['35.1','48.6']:
+    ['partial','confirm','next'].includes(stage.key)?['46.7']:[]
+  return keys.filter(k=>Number(k.split('.')[0])!==r.module)
+ }
  if(r.kind==='condition')return d.observed?[]:['37.tree','49.2']
  if(r.kind==='cue')return r.module===8?['9.2']:['8.work','9.2']
  if(r.kind==='recovery')return stage.key==='capacity'?[]:['48.5']
@@ -168,6 +178,10 @@ async function doWork(k){
 }
 // Drive the next operation from actual native state, not the fact that a page was opened.
 function workFollow(r){
+ const active=workStage(goal()).key
+ // Waiting, a decision hold or recovery belong to the existing goal state
+ // machine; a historic receipt cannot restart a native business operation.
+ if(['paused','ended','done','wait','pending','verify','decision','capacity','declined','reject'].includes(active))return ''
  const d=r.data||{}, options=[]
  const offer=(label,key)=>options.push(btn(label,'handoff:'+key+'@'+r.id,'min soft'))
  if(r.module===49&&['49.2','49.7','49.8'].includes(r.operation)){
