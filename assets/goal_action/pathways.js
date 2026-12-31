@@ -90,6 +90,83 @@ const goalPathways=(()=>{
    ref:[28,30,31,34].includes(+id)||mode==='read'
   })))
  const lookup=new Map(opList.map(o=>[o.key,o]))
+ const receivers={
+  1:["12.2","51.1","48.5","29.1"],
+  2:["49.2","3.1","9.2"],
+  3:["9.2","22.2","10.2","42.2"],
+  4:["11.1","51.2","48.2","40.2"],
+  5:["53.1","2.1","29.2","42.2"],
+  6:["53.1","35.2","45.4"],
+  7:["53.1","49.2","35.2","40.2"],
+  8:["9.2","58.3","22.2","51.2","35.2"],
+  9:["48.10","goal.adopt","10.2","22.2","8.2","5.1"],
+  10:["goal.recover","9.3","35.2","46.7"],
+  11:["51.2","12.2","49.2","51.2","4.1"],
+  12:["1.2","goal.adopt","48.5","11.1"],
+  13:["goal.adopt","32.1","9.2","29.2","37.12"],
+  14:["46.3","9.2","47.3","42.2"],
+  15:["35.2","40.2","42.2","9.2"],
+  16:["22.2","17.1","53.1","18.1","6.1"],
+  17:["35.2","46.7","2.1","16.2"],
+  18:["10.2","8.2","2.1","40.2"],
+  22:["9.2","goal.observe","58.7","16.1","8.2","9.2"],
+  23:["54.2","49.2","36.1"],
+  24:["45.1","51.1","54.2"],
+  25:["8.2","22.2","35.2","9.2"],
+  26:["48.10","9.2","36.2","46.7","48.10","27.1"],
+  27:["48.2","26.2","35.2"],
+  28:["36.1","9.2","35.2"],
+  29:["goal.recover","9.2","59.2","15.4","7.1","43.1","55.3"],
+  30:["53.1","47.1","35.2"],
+  31:["9.5","36.2","35.2","48.5"],
+  32:["13.2","42.2","54.2","36.1","14.1"],
+  33:["47.1","9.2","36.3","47.3"],
+  34:["54.6","36.1","35.2","9.2"],
+  35:["36.1","9.2","42.2","goal.adopt","46.7"],
+  36:["49.2","9.2","39.1","35.1","22.2"],
+  37:["54.6","48.1","9.1","25.1","35.1","9.2","49.4","42.2","15.4","51.1","goal.observe","goal.observe"],
+  38:["60.1","60.1","goal.schedule"],
+  39:["3.1","36.3","3.1"],
+  40:["47.1","46.7","45.4","41.3"],
+  41:["9.2","40.2","45.4"],
+  42:["goal.observe","51.2","35.2","46.7","45.4","goal.silence"],
+  43:["29.1","35.5","44.1"],
+  44:["53.1","goal.private","24.1"],
+  45:["51.1","35.2","40.2","goal.learn","48.4","50.1"],
+  46:["48.2","9.2","8.2","35.2","goal.adopt","47.3","42.2","48.10","35.4","goal.verify"],
+  47:["33.1","35.2","40.2","46.7","49.2"],
+  48:["goal.adopt","goal.adopt","9.2","goal.adopt","9.2","49.4","46.7","goal.verify","42.2","goal.adopt"],
+  49:["goal.adopt","53.2","54.2","51.2","48.10","9.2","46.7","53.2","goal.schedule","37.12","goal.observe"],
+  50:["51.1","45.1","goal.private","goal.private"],
+  51:["48.4","49.4","goal.adopt","53.1","49.2","45.4","goal.private"],
+  52:["16.1","53.1","goal.private","9.2","42.2"],
+  53:["46.3","49.8","35.2","16.2","52.2"],
+  54:["goal.adopt","36.1","9.2","48.5","46.7","34.1","28.1","30.2","31.2"],
+  55:["29.1","goal.private","10.2"],
+  56:["9.2","goal.adopt","29.1"],
+  57:["goal.private","goal.private","29.1"],
+  58:["48.2","8.2","goal.schedule","60.1","22.3","22.3","42.2"],
+  59:["22.2","29.3","9.2","46.7"],
+  60:["goal.schedule","38.2","9.2","22.2","goal.schedule"],
+  61:["58.5","58.5","goal.private"],
+  62:["39.1","36.1","39.1"],
+  63:["29.3","44.3","goal.private"],
+  64:["48.1","51.3","49.2","60.1","42.2","42.4","46.7"],
+ }
+ const returnNames={
+  'goal.adopt':'知行 · 核对并更新原计划','goal.observe':'知行 · 核对实际结果','goal.recover':'知行 · 本人选择恢复节奏',
+  'goal.verify':'知行 · 核对现实成果','goal.learn':'知行 · 保留有效经验','goal.schedule':'知行 · 核对原安排',
+  'goal.private':'知行 · 保留原任务和隐私边界','goal.silence':'知行 · 尊重拒绝，不再推荐方法'
+ }
+ function relation(key){
+  const source=lookup.get(key);if(!source)return null
+  const [id,num]=key.split('.').map(Number),targetKey=receivers[id]?.[num-1]
+  if(!targetKey)return null
+  if(targetKey.startsWith('goal.'))return {source:key,targetKey,targetTitle:returnNames[targetKey],route:'return',note:source.note}
+  const target=lookup.get(targetKey);if(!target)return null
+  const native=target.id<64&&workExact(target)
+  return {source:key,targetKey,targetTitle:target.name+' · '+target.title,route:native?'native':'local',command:native?workOpKey(target):target.key,mode:target.mode,note:source.note}
+ }
  const edges=ids=>[...new Set(ids.filter(i=>i>=1&&i<=63))]
  const choice=(title,desc,command,ico='compass')=>item(title,desc,command,ico,'','tile')
  const original=(g,o)=>embedded&&!g.demo&&!isClosed(g)&&g.status!=='paused'&&o.id<64
@@ -100,7 +177,10 @@ const goalPathways=(()=>{
  const isPlan=o=>['why','needs','alternatives','stages','mirror','source'].includes(o.mode)
  const blockedEdit=o=>['first','cue','cuetalk','budget'].includes(o.mode)
  const oldExperiment=g=>g.experiments.find(x=>!x.feedback&&x.appliedTo===g.act.id)
- const joinName=o=>o.name+' → '+catalogue[o.to][0]
+ const joinName=o=>{
+  const destination=relation(o.key)
+  return o.name+' · '+o.title+' → '+(destination?.targetTitle||catalogue[o.to][0])
+ }
  const localHint=t=>'<p class="muted slim">'+esc(t)+'</p>'
  const header=(g,o)=>contextBar(g)+(o.mode!=='host'&&workExact(o)&&workReady(g)?workOpButton(g,o):'')+'<p class="slim">'+esc(short(g.act.name,68))+'</p>'+
   '<div class="line wrap">'+small(joinName(o),'gray')+'</div>'+localHint(o.note+'。'+o.skip+'。')
@@ -531,7 +611,19 @@ const goalPathways=(()=>{
   }
   return true
  }
- return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o))}
+ function continueApplied(g,e){
+  if(!e?.operation||e.rev!==g.rev||e.act!==g.act.id||!sameObject(g,e)||e.withdrawn)return null
+  const r=relation(e.operation)
+  if(!r||r.route==='return'||guard(g))return null
+  const receiver=lookup.get(r.targetKey),state=stateOf(g)
+  if(!receiver||blocked(g,receiver))return null
+  // An applied proposal is not proof an action happened. Result-dependent
+  // receivers appear only after the real event is available.
+  if(['review','result','observation','evidence','learn','gate'].includes(receiver.mode)&&!task(g)?.result)return null
+  if(['change','predict','skill','probe','ask','talk','say','recover','rest','ground'].includes(receiver.mode)&&state==='ready')return null
+  return r
+ }
+ return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o)),relation,continueApplied,describe:key=>lookup.get(key)||null,operations:()=>opList.map(o=>({...o}))}
 })()
 function pathDispatch(cmd,key){return goalPathways.dispatch(cmd,key)}
 function pathTools(g){return goalPathways.entry(g)}
