@@ -1,0 +1,49 @@
+// Tests exact capability selection based on the real goal state and receipts.
+const fs=require('node:fs')
+const pre=fs.readFileSync('test/goal_action/verify-flow.cjs','utf8').split('vm.runInNewContext(script+')[0]
+new Function('require','checks',pre+"vm.runInNewContext(script+'\\n'+checks,globals)")(require,`
+const fresh=()=>{
+ const g=seed();delete g.demo;g.status='active';g.act.date=day(2);g.act.time='09:00';
+ g.act.fixed=false;g.act.need='';g.act.checked=true;delete g.act.ifThen;
+ delete g.slot;delete g.hold;delete g.remaining;delete g.help;g.events=[];
+ db.goals=[g];db.id=g.id;pending={};return g
+}
+const check=(g,state,expected)=>{
+ const x=workStage(g)
+ assert.equal(x.key,state);assert.deepEqual(Array.from(x.ops),expected)
+ for (const k of x.ops) assert.ok(workTitles[Number(k.split('.')[0])])
+}
+let g=fresh()
+check(g,'ready',[])
+g.act.ifThen={when:'闹钟响',response:'坐起',text:'坐起'}
+check(g,'ready',['8.work','9.2'])
+g=fresh();g.act.need='报名资格';g.act.checked=false
+check(g,'prereq',['37.tree','49.2'])
+assert.deepEqual(Array.from(workReceiptOps(g,{module:37,operation:'37.tree',kind:'condition',data:{status:'pending'}})),['49.2'])
+assert.deepEqual(Array.from(workReceiptOps(g,{module:49,operation:'49.8',kind:'fact',data:{observed:'尚未开放报名'}})),[])
+g=fresh();g.hold={key:'decision',act:g.act.id}
+check(g,'decision',['51.3','11.work'])
+g=fresh();g.hold={key:'capacity',act:g.act.id}
+check(g,'capacity',['29.work','59.2'])
+g=fresh();g.hold={key:'window',act:g.act.id}
+check(g,'window',['37.tree','49.2'])
+g=fresh();g.status='wait'
+check(g,'wait',[])
+g=fresh();g.status='paused'
+check(g,'paused',[])
+g=fresh();g.status='blocked'
+g.events=[{id:'f',act:g.act.id,rev:g.rev,stage:g.steps[g.at].name,kind:'试过了没成功',result:true,did:true,observed:'实际未达标',objectId:fulfillment(g).objectId}]
+check(g,'attempted',['42.2','35.1'])
+assert.deepEqual(Array.from(workReceiptOps(g,{module:22,operation:'22.work',kind:'fact',data:{}})),['42.2','46.7'])
+assert.deepEqual(Array.from(workReceiptOps(g,{module:42,operation:'42.2',kind:'review',data:{}})),['35.1','48.6'])
+g=fresh()
+assert.deepEqual(Array.from(workReceiptOps(g,{module:48,operation:'48.5',kind:'first',next:'打开报名页面'})),[])
+assert.deepEqual(Array.from(workReceiptOps(g,{module:8,operation:'8.work',kind:'cue'})),['9.2'])
+g.hold={key:'declined',act:g.act.id}
+check(g,'declined',['48.6','49.2'])
+assert.deepEqual(Array.from(workReceiptOps(g,{module:22,kind:'fact'})),['48.6'])
+g=fresh();g.slot={act:g.act.id,objectId:fulfillment(g).objectId,block:'past'}
+check(g,'window',['37.tree','49.2'])
+assert.equal(workStage(g).cmd,'flow:slot')
+console.log('PASS state-driven exact capability recommendations, native receipt routing, closed windows, waiting and no redundant exercises')
+`)
