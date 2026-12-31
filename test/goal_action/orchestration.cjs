@@ -37,6 +37,13 @@ check(g,'attempted',['42.2','35.1'])
 assert.deepEqual(Array.from(workReceiptOps(g,{module:22,operation:'22.work',kind:'fact',data:{}})),['42.2','46.7'])
 assert.deepEqual(Array.from(workReceiptOps(g,{module:42,operation:'42.2',kind:'review',data:{}})),['35.1','48.6'])
 g=fresh()
+assert.deepEqual(Array.from(workReceiptOps(g,{module:22,operation:'22.work',kind:'fact',data:{}})),[])
+g.status='wait'
+assert.equal(workFollow({module:49,operation:'49.2',data:{actionState:'READY'}}),'')
+g=fresh();g.slot={act:g.act.id,objectId:fulfillment(g).objectId,block:'past'}
+g.hold={key:'capacity',act:g.act.id}
+check(g,'capacity',['29.work','59.2'])
+g=fresh()
 assert.deepEqual(Array.from(workReceiptOps(g,{module:48,operation:'48.5',kind:'first',next:'打开报名页面'})),[])
 assert.deepEqual(Array.from(workReceiptOps(g,{module:8,operation:'8.work',kind:'cue'})),['9.2'])
 g.hold={key:'declined',act:g.act.id}
