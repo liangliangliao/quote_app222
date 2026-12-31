@@ -53,6 +53,39 @@ g=fresh();g.slot={act:g.act.id,objectId:fulfillment(g).objectId,block:'past'}
 check(g,'window',['37.tree','49.2'])
 assert.equal(workStage(g).cmd,'flow:slot')
 console.log('PASS state-driven exact capability recommendations, native receipt routing, closed windows, waiting and no redundant exercises')
+const catalog=goalPathways.operations(), relations=catalog.map(o=>goalPathways.relation(o.key))
+assert.equal(catalog.length,291)
+assert.equal(relations.filter(x=>x).length,291)
+assert.equal(relations.filter(x=>x.route==='return').length,39)
+assert.equal(relations.filter(x=>x.route==='native'||x.route==='local').length,252)
+for(const o of catalog){
+ const r=goalPathways.relation(o.key)
+ if(r.route==='return'){assert.ok(o.to===64||o.key==='42.6');continue}
+ const dst=goalPathways.describe(r.targetKey)
+ assert.ok(dst,o.key)
+ assert.equal(dst.id,o.to,o.key)
+ if(r.route==='native')assert.ok(workExact(dst),r.targetKey)
+}
+assert.equal(goalPathways.relation('36.2').targetKey,'9.2')
+assert.equal(goalPathways.relation('42.3').targetKey,'35.2')
+assert.equal(goalPathways.relation('42.6').route,'return')
+assert.equal(goalPathways.relation('46.7').targetKey,'42.2')
+g=fresh()
+let event=recordBridge(g,{op:'36.2',ids:[36,9],label:'具体操作',act:g.act.id},'先写用例','')
+assert.equal(event.operation,'36.2');assert.equal(event.intendedReceiver,'9.2')
+assert.equal(goalPathways.continueApplied(g,event).targetKey,'9.2')
+g.rev+=1
+assert.equal(goalPathways.continueApplied(g,event),null)
+g=fresh();event=recordBridge(g,{op:'46.7',ids:[46,42],label:'证据',act:g.act.id},'已读','')
+assert.equal(goalPathways.continueApplied(g,event),null) // no real observation
+g=fresh();let receipt={id:100,module:36,operation:'36.2',kind:'first',next:'写用例'}
+assert.equal(workExactContinuation(g,receipt),null)
+g.events.push({appliedReceipt:100})
+assert.equal(workExactContinuation(g,receipt),'9.2')
+g.hold={key:'capacity',act:g.act.id}
+assert.equal(workExactContinuation(g,receipt),null)
+console.log('PASS 291 operation-to-operation or state return relations, actual operation trail, stale/unknown guard and receipt adoption')
+
 `)
 
 // Embedded WebView: tapping an exact catalogue operation reaches the existing
