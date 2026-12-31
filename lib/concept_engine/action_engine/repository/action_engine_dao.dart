@@ -6,8 +6,11 @@ import '../../../data/db.dart';
 import '../models/action_engine_models.dart';
 
 class ActionEngineDao {
+  ActionEngineDao({this.database});
+  final Database? database;
+
   Future<void> ensureSchema() async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await db.execute('''
       CREATE TABLE IF NOT EXISTS ce_action_plans (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,7 +88,7 @@ class ActionEngineDao {
   }
 
   Future<void> savePlan(ActionPlan plan) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     await db.insert(
       'ce_action_plans',
@@ -110,14 +113,14 @@ class ActionEngineDao {
   }
 
   Future<List<ActionPlan>> listPlans({int limit = 50}) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     final rows = await db.query('ce_action_plans', orderBy: 'updated_at DESC', limit: limit);
     return rows.map(ActionPlan.fromMap).toList();
   }
 
   Future<ActionPlan?> getPlan(String planId) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     final rows = await db.query('ce_action_plans', where: 'plan_id = ?', whereArgs: [planId], limit: 1);
     if (rows.isEmpty) return null;
@@ -128,7 +131,7 @@ class ActionEngineDao {
     required ActionExecution execution,
     required List<ActionStepExecution> stepRecords,
   }) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     await db.transaction((txn) async {
       await txn.insert(
@@ -175,7 +178,7 @@ class ActionEngineDao {
     String? suggestedFallback,
     String? chosenFallback,
   }) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     await db.insert('ce_action_friction_events', {
       'execution_id': executionId,
@@ -189,28 +192,28 @@ class ActionEngineDao {
   }
 
   Future<List<ActionExecution>> listExecutions({int limit = 50}) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     final rows = await db.query('ce_action_executions', orderBy: 'updated_at DESC', limit: limit);
     return rows.map(ActionExecution.fromMap).toList();
   }
 
   Future<List<ActionStepExecution>> listStepRecords(String executionId) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     final rows = await db.query('ce_action_step_records', where: 'execution_id = ?', whereArgs: [executionId], orderBy: 'step_order ASC');
     return rows.map(ActionStepExecution.fromMap).toList();
   }
 
   Future<List<ActionGrowthSnapshot>> listGrowth() async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     await ensureSchema();
     final rows = await db.query('ce_action_growth_snapshot', orderBy: 'updated_at DESC');
     return rows.map(ActionGrowthSnapshot.fromMap).toList();
   }
 
   Future<void> _refreshGrowth(String concept) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     final planRows = await db.query('ce_action_plans', where: 'concept = ?', whereArgs: [concept]);
     final execRows = await db.query('ce_action_executions', where: 'concept = ?', whereArgs: [concept]);
     final frictionRows = await db.rawQuery(

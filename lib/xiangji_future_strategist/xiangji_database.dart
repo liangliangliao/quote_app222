@@ -2523,65 +2523,193 @@ class XiangjiDao {
   }) async {
     final db = await _database();
     final now = DateTime.now().millisecondsSinceEpoch;
-    await db.transaction((txn) async {
-      await txn.insert('xf_raw_event', <String, Object?>{
-        'id': rawEventId,
-        'occurred_at_ms': now,
-        'context_text': contextText,
-        'source_type': 'manual',
-        'source_ref': '',
-        'sensitivity': sensitivity,
+    await db.transaction((txn) => _insertProblem(
+      txn,
+      now: now,
+      id: id,
+      rawEventId: rawEventId,
+      rawQuestion: rawQuestion,
+      contextText: contextText,
+      sensitivity: sensitivity,
+      parentProblemId: parentProblemId,
+      rootGoalId: rootGoalId,
+    ));
+    return id;
+  }
+
+  Future<void> _insertProblem(DatabaseExecutor txn, {
+    required int now,
+    required String id,
+    required String rawEventId,
+    required String rawQuestion,
+    required String contextText,
+    String sensitivity = 'sensitive',
+    String parentProblemId = '',
+    String rootGoalId = '',
+    XiangjiProblemState state = XiangjiProblemState.captured,
+    String goal = '',
+    String successCriteria = '',
+    String versionId = '',
+    String sourceRef = '',
+  }) async {
+    await txn.insert('xf_raw_event', <String, Object?>{
+      'id': rawEventId,
+      'occurred_at_ms': now,
+      'context_text': contextText,
+      'source_type': 'manual',
+      'source_ref': sourceRef,
+      'sensitivity': sensitivity,
+      'created_at_ms': now,
+    });
+    await txn.insert('xf_problem', <String, Object?>{
+      'id': id,
+      'raw_event_id': rawEventId,
+      'raw_question': rawQuestion,
+      'reframed_question': '',
+      'state': state.wire,
+      'campaign_id': '',
+      'goal_text': goal,
+      'value_link': '',
+      'success_criteria': successCriteria,
+      'exit_criteria': '',
+      'review_at_ms': 0,
+      'priority': 0,
+      'version_no': 1,
+      'need': rawQuestion,
+      'root_goal_id': rootGoalId.trim().isEmpty ? id : rootGoalId,
+      'parent_problem_id': parentProblemId,
+      'current_state_version_id': versionId,
+      'canonical_problem_id': id,
+      'problem_status': 'ACTIVE',
+      'created_at_ms': now,
+      'updated_at_ms': now,
+    });
+    await txn.insert('xf_experience', <String, Object?>{
+      'id': '$rawEventId-user-wording',
+      'raw_event_id': rawEventId,
+      'problem_id': id,
+      'experience_type': 'raw_context',
+      'content': contextText,
+      'is_user_wording': 1,
+      'observation_conditions_json': '{}',
+      'user_confirmed': 1,
+      'created_at_ms': now,
+    });
+    await _insertAudit(
+      txn,
+      id: '$id-create',
+      objectType: 'problem',
+      objectId: id,
+      eventType: 'created',
+      actor: 'user',
+      after: <String, Object?>{
+        'raw_question': rawQuestion,
+        'state': state.wire,
+      },
+      now: now,
+    );
+  }
+
+  /// A user-designed local test. Recording it never starts an action, applies
+  /// a verdict, or invokes a provider. The ordinary start/feedback/verification
+  /// flow can pick up this READY action and reconcile its linked hypothesis.
+  Future<void> createHypothesisExperiment({
+    required String problemId,
+    required String rootGoalId,
+    required String sourceRef,
+    required String goal,
+    required String action,
+    required String assumption,
+    required String experiment,
+    required String prediction,
+    required String counterexample,
+  }) async {
+    final db = await _database();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final hypothesisId = '$problemId-hypothesis';
+    final versionId = '$problemId-state';
+    final actionId = '$problemId-action';
+    final question = '推进“$action”需要确认的假设：$assumption';
+    await db.transaction((tx) async {
+      final exists = await tx.query('xf_problem',
+          columns: ['id'], where: 'id = ?', whereArgs: [problemId]);
+      if (exists.isNotEmpty) throw StateError('已保存核查行动，请重新打开核对。');
+      await _insertProblem(
+        tx,
+        now: now,
+        id: problemId,
+        rawEventId: '$problemId-event',
+        sourceRef: sourceRef,
+        rootGoalId: rootGoalId,
+        rawQuestion: question,
+        contextText: '目标：$goal\n当前行动：$action\n待核验：$assumption',
+        goal: goal,
+        successCriteria: prediction,
+        state: XiangjiProblemState.actionReady,
+        versionId: versionId,
+      );
+      await tx.insert('xf_problem_state_version', {
+        'id': versionId,
+        'problem_id': problemId,
+        'version_no': 1,
+        'lifecycle_state': XiangjiPersistentProblemState.actionReady.wire,
+        'unknowns_json': jsonEncode([question]),
+        'assumptions_json': jsonEncode([assumption]),
+        'current_hypotheses_json': jsonEncode([assumption]),
+        'current_focus': action,
+        'current_experiment': experiment,
+        'next_verification': prediction,
+        'generated_by': 'user',
         'created_at_ms': now,
       });
-      await txn.insert('xf_problem', <String, Object?>{
-        'id': id,
-        'raw_event_id': rawEventId,
-        'raw_question': rawQuestion,
-        'reframed_question': '',
-        'state': XiangjiProblemState.captured.wire,
-        'campaign_id': '',
-        'goal_text': '',
-        'value_link': '',
-        'success_criteria': '',
-        'exit_criteria': '',
-        'review_at_ms': 0,
-        'priority': 0,
-        'version_no': 1,
-        'need': rawQuestion,
-        'root_goal_id': rootGoalId.trim().isEmpty ? id : rootGoalId,
-        'parent_problem_id': parentProblemId,
-        'current_state_version_id': '',
-        'canonical_problem_id': id,
-        'problem_status': 'ACTIVE',
+      await tx.insert('xf_hypothesis', {
+        'id': hypothesisId,
+        'problem_id': problemId,
+        'effect_ref': 'problem_state:$versionId',
+        'statement': assumption,
+        'scope': action,
+        'status': XiangjiHypothesisStatus.proposed.wire,
         'created_at_ms': now,
         'updated_at_ms': now,
       });
-      await txn.insert('xf_experience', <String, Object?>{
-        'id': '$rawEventId-user-wording',
-        'raw_event_id': rawEventId,
-        'problem_id': id,
-        'experience_type': 'raw_context',
-        'content': contextText,
-        'is_user_wording': 1,
-        'observation_conditions_json': '{}',
-        'user_confirmed': 1,
+      await _insertAction(
+        tx,
+        now: now,
+        id: actionId,
+        problemId: problemId,
+        title: experiment,
+        prediction: prediction,
+        whyChain: {
+          'strategic_meaning': goal,
+          'action_purpose': action,
+          'key_gap': assumption,
+          'operator_mechanism': experiment,
+          'epistemic_grounding': prediction,
+          'stop_condition': counterexample,
+          'reporting_facts': [prediction, counterexample],
+        },
+      );
+      await tx.insert('xf_hypothesis_test', {
+        'id': '$problemId-test',
+        'problem_id': problemId,
+        'hypothesis_ids_json': jsonEncode([hypothesisId]),
+        'discriminating_action_id': actionId,
+        'expected_patterns_json': jsonEncode([prediction, counterexample]),
+        'status': XiangjiHypothesisStatus.testDesigned.wire,
+        'created_at_ms': now,
+        'updated_at_ms': now,
+      });
+      await tx.insert('xf_solution_attempt', {
+        'id': '$problemId-attempt',
+        'problem_id': problemId,
+        'state_version_id': versionId,
+        'action_id': actionId,
+        'operator_id': 'manual_operator:$actionId',
+        'rationale': question,
+        'prediction_id': '$actionId-prediction',
         'created_at_ms': now,
       });
-      await _insertAudit(
-        txn,
-        id: '$id-create',
-        objectType: 'problem',
-        objectId: id,
-        eventType: 'created',
-        actor: 'user',
-        after: <String, Object?>{
-          'raw_question': rawQuestion,
-          'state': XiangjiProblemState.captured.wire,
-        },
-        now: now,
-      );
     });
-    return id;
   }
 
   Future<void> addProblemUtterance({
@@ -4485,35 +4613,58 @@ class XiangjiDao {
   }) async {
     final db = await _database();
     final now = DateTime.now().millisecondsSinceEpoch;
-    await db.transaction((txn) async {
-      await txn.insert('xf_action', <String, Object?>{
-        'id': id,
-        'operator_id': '',
-        'campaign_id': campaignId,
-        'problem_id': problemId,
-        'title': title,
-        'state': state.wire,
-        'why_chain_json': jsonEncode(whyChain),
-        'prediction': prediction,
-        'expected_minutes': expectedMinutes,
-        'todo_ref': '',
-        'blocker_type': '',
-        'started_at_ms': 0,
-        'completed_at_ms': 0,
-        'created_at_ms': now,
-        'updated_at_ms': now,
-      });
-      await txn.insert('xf_prediction', <String, Object?>{
-        'id': '$id-prediction',
-        'action_id': id,
-        'statement': prediction,
-        'expected_range': '',
-        'evaluation_at_ms': 0,
-        'criteria': '',
-        'precommitted_at_ms': now,
-      });
-    });
+    await db.transaction((txn) => _insertAction(
+      txn,
+      now: now,
+      id: id,
+      title: title,
+      whyChain: whyChain,
+      prediction: prediction,
+      problemId: problemId,
+      campaignId: campaignId,
+      expectedMinutes: expectedMinutes,
+      state: state,
+    ));
     return id;
+  }
+
+  Future<void> _insertAction(DatabaseExecutor txn, {
+    required int now,
+    required String id,
+    required String title,
+    required Map<String, Object?> whyChain,
+    required String prediction,
+    String problemId = '',
+    String campaignId = '',
+    int expectedMinutes = 0,
+    XiangjiActionState state = XiangjiActionState.ready,
+  }) async {
+    await txn.insert('xf_action', <String, Object?>{
+      'id': id,
+      'operator_id': '',
+      'campaign_id': campaignId,
+      'problem_id': problemId,
+      'title': title,
+      'state': state.wire,
+      'why_chain_json': jsonEncode(whyChain),
+      'prediction': prediction,
+      'expected_minutes': expectedMinutes,
+      'todo_ref': '',
+      'blocker_type': '',
+      'started_at_ms': 0,
+      'completed_at_ms': 0,
+      'created_at_ms': now,
+      'updated_at_ms': now,
+    });
+    await txn.insert('xf_prediction', <String, Object?>{
+      'id': '$id-prediction',
+      'action_id': id,
+      'statement': prediction,
+      'expected_range': '',
+      'evaluation_at_ms': 0,
+      'criteria': '',
+      'precommitted_at_ms': now,
+    });
   }
 
   Future<XiangjiActionRecord?> action(String id) async {
@@ -4650,26 +4801,95 @@ class XiangjiDao {
   }) async {
     final db = await _database();
     final now = DateTime.now().millisecondsSinceEpoch;
-    await db.transaction((txn) async {
-      await txn.insert(
-        'xf_todo_binding',
-        <String, Object?>{
-          'id': id,
-          'action_id': actionId,
-          'todo_task_id': todoTaskId,
-          'todo_list_id': todoListId,
-          'created_at_ms': now,
-          'last_checked_at_ms': now,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      await txn.update(
-        'xf_action',
-        <String, Object?>{'todo_ref': todoTaskId, 'updated_at_ms': now},
-        where: 'id = ?',
-        whereArgs: <Object?>[actionId],
-      );
-    });
+    await db.transaction((txn) => _insertTodoBinding(txn,
+        id: id, actionId: actionId, todoTaskId: todoTaskId,
+        todoListId: todoListId, now: now));
+  }
+
+  Future<void> _insertTodoBinding(
+    DatabaseExecutor txn, {
+    required String id,
+    required String actionId,
+    required String todoTaskId,
+    required String todoListId,
+    required int now,
+  }) async {
+    await txn.insert(
+      'xf_todo_binding',
+      <String, Object?>{
+        'id': id,
+        'action_id': actionId,
+        'todo_task_id': todoTaskId,
+        'todo_list_id': todoListId,
+        'created_at_ms': now,
+        'last_checked_at_ms': now,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await txn.update(
+      'xf_action',
+      <String, Object?>{'todo_ref': todoTaskId, 'updated_at_ms': now},
+      where: 'id = ?',
+      whereArgs: <Object?>[actionId],
+    );
+  }
+
+  /// Validate both sides of a single local binding, without running a global
+  /// refresh or treating a Todo checkbox as a verdict on the hypothesis.
+  Future<String> linkExperimentTask(
+    Transaction tx, {
+    required String rootGoalId,
+    required String actionId,
+    required String title,
+    required String taskId,
+    required String listId,
+    required bool checkOnly,
+    required bool markDone,
+  }) async {
+    final rows = await tx.rawQuery('''
+      SELECT a.state, a.title, a.todo_ref, b.id, b.todo_task_id, b.todo_list_id
+      FROM xf_action a JOIN xf_problem p ON p.id=a.problem_id
+      LEFT JOIN xf_todo_binding b ON b.action_id=a.id
+      WHERE p.root_goal_id=? AND a.id=? AND p.problem_status='ACTIVE'
+    ''', [rootGoalId, actionId]);
+    if (rows.length != 1 || rows.single['title'] != title ||
+        !['READY','BLOCKED','IN_PROGRESS','DONE'].contains(rows.single['state'])) {
+      throw StateError('检验行动状态已更改，请重新打开核对。');
+    }
+    final row = rows.single;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (row['id'] == null && row['todo_ref'] == '' && !checkOnly) {
+      if (row['state'] == 'DONE') throw StateError('检验行动已经完成。');
+      final id = 'xf_todo_$actionId';
+      await _insertTodoBinding(tx, id: id, actionId: actionId,
+          todoTaskId: taskId, todoListId: listId, now: now);
+      return id;
+    }
+    if (row['id'] == null || row['todo_task_id'] != taskId ||
+        row['todo_ref'] != taskId || row['todo_list_id'] != listId) {
+      throw StateError('待办关联不一致，请重新核对。原关联已保留。');
+    }
+    if (checkOnly && markDone && row['state'] != 'DONE') {
+      await tx.update('xf_action', {
+        'state': XiangjiActionState.done.wire,
+        'completed_at_ms': now,
+        'updated_at_ms': now,
+      }, where: 'id=?', whereArgs: [actionId]);
+      await tx.insert('xf_action_log', {
+        'id': _nextAuditId('todo_completed'),
+        'action_id': actionId,
+        'event_type': 'todo_completed',
+        'details_json': jsonEncode({'todo_ref': taskId}),
+        'occurred_at_ms': now,
+      });
+      await tx.update('xf_solution_attempt', {
+        'ended_at_ms': now,
+        'status': 'ACTION_DONE_AWAITING_REALITY',
+      }, where: 'action_id=?', whereArgs: [actionId]);
+      await tx.update('xf_todo_binding', {'last_checked_at_ms': now},
+          where: 'action_id=?', whereArgs: [actionId]);
+    }
+    return row['id'] as String;
   }
 
   Future<List<Map<String, Object?>>> todoBindings() async {

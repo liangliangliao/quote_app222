@@ -27,7 +27,7 @@ class _BoundaryActionCoachHomePageState extends State<BoundaryActionCoachHomePag
   int _resentment = 64;
   int _energy = 38;
   String _tone = '温柔坚定';
-  late _CoachResult _result;
+  late BoundaryCoachResult _result;
   final List<BoundaryCase> _cases = <BoundaryCase>[];
   final List<String> _progress = <String>['已按产品设计重构为：仪表盘 / 事件教练 / 责任地图 / 话术后果 / 角色支持 / 自我成长学习'];
   final Map<String, bool> _dailyReview = <String, bool>{
@@ -41,7 +41,7 @@ class _BoundaryActionCoachHomePageState extends State<BoundaryActionCoachHomePag
   @override
   void initState() {
     super.initState();
-    _result = _BoundaryActionCoachEngine.analyze(
+    _result = BoundaryActionCoachEngine.analyze(
       scene: _scene,
       event: _eventCtrl.text,
       person: _personCtrl.text,
@@ -69,7 +69,7 @@ class _BoundaryActionCoachHomePageState extends State<BoundaryActionCoachHomePag
 
   void _generate() {
     setState(() {
-      _result = _BoundaryActionCoachEngine.analyze(
+      _result = BoundaryActionCoachEngine.analyze(
         scene: _scene,
         event: _eventCtrl.text,
         person: _personCtrl.text,
@@ -185,7 +185,7 @@ class _BoundaryActionCoachHomePageState extends State<BoundaryActionCoachHomePag
 class _DashboardTab extends StatelessWidget {
   const _DashboardTab({required this.result, required this.dailyReview, required this.onChanged});
 
-  final _CoachResult result;
+  final BoundaryCoachResult result;
   final Map<String, bool> dailyReview;
   final void Function(String key, bool value) onChanged;
 
@@ -322,7 +322,7 @@ class _CaseCoachTab extends StatelessWidget {
   final int guilt;
   final int resentment;
   final int energy;
-  final _CoachResult result;
+  final BoundaryCoachResult result;
   final String tone;
   final ValueChanged<BacScene> onSceneChanged;
   final ValueChanged<int> onGuiltChanged;
@@ -344,7 +344,7 @@ class _CaseCoachTab extends StatelessWidget {
             DropdownButtonFormField<BacScene>(
               value: scene,
               decoration: const InputDecoration(labelText: '场景类型', border: OutlineInputBorder()),
-              items: BacScene.values.map((s) => DropdownMenuItem(value: s, child: Text(_BoundaryActionCoachEngine.sceneName(s)))).toList(),
+              items: BacScene.values.map((s) => DropdownMenuItem(value: s, child: Text(BoundaryActionCoachEngine.sceneName(s)))).toList(),
               onChanged: (value) => onSceneChanged(value ?? scene),
             ),
             const SizedBox(height: 10),
@@ -401,7 +401,7 @@ class _CaseCoachTab extends StatelessWidget {
 class _ResponsibilityTab extends StatelessWidget {
   const _ResponsibilityTab({required this.result});
 
-  final _CoachResult result;
+  final BoundaryCoachResult result;
 
   @override
   Widget build(BuildContext context) {
@@ -445,7 +445,7 @@ class _ResponsibilityTab extends StatelessWidget {
 class _ScriptsConsequencesTab extends StatelessWidget {
   const _ScriptsConsequencesTab({required this.result, required this.onOpenPrompt});
 
-  final _CoachResult result;
+  final BoundaryCoachResult result;
   final void Function(String promptId) onOpenPrompt;
 
   @override
@@ -499,7 +499,7 @@ class _ScriptsConsequencesTab extends StatelessWidget {
 class _RoleSupportTab extends StatelessWidget {
   const _RoleSupportTab({required this.result});
 
-  final _CoachResult result;
+  final BoundaryCoachResult result;
 
   @override
   Widget build(BuildContext context) {
@@ -543,7 +543,7 @@ class _RoleSupportTab extends StatelessWidget {
 class _GrowthLearningTab extends StatelessWidget {
   const _GrowthLearningTab({required this.result, required this.cases, required this.progress});
 
-  final _CoachResult result;
+  final BoundaryCoachResult result;
   final List<BoundaryCase> cases;
   final List<String> progress;
 
@@ -598,7 +598,7 @@ class _GrowthLearningTab extends StatelessWidget {
   }
 }
 
-class _BoundaryActionCoachEngine {
+class BoundaryActionCoachEngine {
   static String sceneName(BacScene scene) => const <BacScene, String>{
         BacScene.family: '原生家庭边界',
         BacScene.friend: '朋友边界',
@@ -610,7 +610,7 @@ class _BoundaryActionCoachEngine {
         BacScene.resistance: '阻力应对',
       }[scene]!;
 
-  static _CoachResult analyze({
+  static BoundaryCoachResult analyze({
     required BacScene scene,
     required String event,
     required String person,
@@ -660,7 +660,7 @@ class _BoundaryActionCoachEngine {
       disabledStrategies: const ['突然消失', '报复', '羞辱对方', '无限解释', '用边界控制别人'],
       safetyLevel: hasRisk ? '高风险：先安全计划' : '日常关系冲突：可练习温柔坚定边界',
     );
-    return _CoachResult(
+    return BoundaryCoachResult(
       sceneName: sceneLabel,
       summary: '你正在面对 $sceneLabel。你的真实需要是“$desire”，对方的要求是“$request”，你已经答应过的是“$alreadyAgreed”。当前重点不是变冷漠，而是区分哪些责任属于你、哪些属于对方，并把边界转化为可执行行动。',
       problemTypes: <String>[if (guiltManipulation) '顺从者/罪疚压力', if (rescue) '过度拯救/后果错位', if (selfLoss || scene == BacScene.selfBoundary) '自我边界', if (scene == BacScene.resistance) '阻力应对', '责任混乱'],
@@ -732,8 +732,8 @@ class _BoundaryActionCoachEngine {
   static bool _hasAny(String text, List<String> words) => words.any(text.contains);
 }
 
-class _CoachResult {
-  const _CoachResult({
+class BoundaryCoachResult {
+  const BoundaryCoachResult({
     required this.sceneName,
     required this.summary,
     required this.problemTypes,

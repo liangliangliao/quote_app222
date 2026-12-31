@@ -10,11 +10,14 @@ import 'adaptation_compass_models.dart';
 ///
 /// 只创建 adaptation_compass_* 表和 adaptation_compass_* KV，不复用 defense_compass 或其他模块表。
 class AdaptationCompassDao {
+  AdaptationCompassDao({Database? database}) : _database = database;
+  final Database? _database;
+
   static const String profileKey = 'adaptation_compass_profile_v1';
   final KeyValueDao _kv = KeyValueDao();
 
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db: db);
     return db;
   }
@@ -165,10 +168,10 @@ CREATE TABLE IF NOT EXISTS adaptation_compass_course_progress (
     await _kv.setString(profileKey, profile.encode());
   }
 
-  Future<int> insertSession(AdaptationCompassSession session) async {
+  Future<int> insertSession(AdaptationCompassSession session, {bool createActions = true}) async {
     final database = await _db;
     final id = await database.insert('adaptation_compass_sessions', session.toDb());
-    await _createActionsFromSession(session.copyWith(id: id));
+    if (createActions) await _createActionsFromSession(session.copyWith(id: id));
     return id;
   }
 

@@ -6,19 +6,18 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../behavior_tracking/behavior_tracking_external_sources.dart';
 import '../data/db.dart';
 import '../evidence_growth/evidence_growth_action_prediction_page.dart';
-import '../evidence_growth/evidence_growth_home_page.dart';
 import '../services/notification_service.dart';
 import '../utils/simple_bus.dart';
 import 'field_links.dart';
+import 'ports/exchange.dart';
+import 'ports/registry.dart';
 import 'journey_store.dart';
 import 'journey_services.dart';
 import 'practice_links.dart';
 
 class GoalActionPage extends StatefulWidget {
-  const GoalActionPage(
-      {super.key, required this.active, required this.openModule});
+  const GoalActionPage({super.key, required this.active});
   final bool active;
-  final Future<void> Function(int, String) openModule;
   @override
   State<GoalActionPage> createState() => _GoalActionPageState();
 }
@@ -29,6 +28,7 @@ class _GoalActionPageState extends State<GoalActionPage>
   final services = JourneyServices();
   WebViewController? controller;
   int revision = 0;
+  bool workOpen = false;
   bool loaded = false, busy = false, failed = false;
   Future<void> updates = Future.value();
   Document? saved;
@@ -179,6 +179,21 @@ class _GoalActionPageState extends State<GoalActionPage>
           await updates;
           if (!mounted || generation != epoch) return;
           result = await services.writeSourceFeedback(m);
+        case 'work':
+        case 'workInbox':
+          await updates;
+          final exchange = Exchange(await AppDatabase.instance());
+          if (!mounted || generation != epoch || !widget.active) return;
+          if (command == 'workInbox') {
+            result = await exchange.inbox(m);
+          } else if (!workOpen) {
+            workOpen = true;
+            try {
+              result = await openWork(context, exchange, m);
+            } finally {
+              workOpen = false;
+            }
+          }
         case 'fieldV2':
           await updates;
           if (!mounted || generation != epoch) return;
@@ -222,19 +237,6 @@ class _GoalActionPageState extends State<GoalActionPage>
           if (allowed == true) {
             result = await services.advise(prompt, m['problem'] == true);
           }
-        case 'module':
-          final id = m['id'] as int;
-          if (id < 1 || id > 63 || [19, 20, 21].contains(id))
-            throw ArgumentError();
-          final source = m['origin'] as String? ?? '';
-          if (id == 46 && source.startsWith('growth-')) {
-            await Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => EvidenceGrowthHomePage(
-                    initialTrialId: 'journey:${source.substring(7)}')));
-          } else {
-            await widget.openModule(id, m['name'] as String);
-          }
-          result = true;
         case 'mirror':
           result = await mirrorChoice(context);
         case 'tal':
@@ -256,13 +258,18 @@ class _GoalActionPageState extends State<GoalActionPage>
       }
       if (mounted && epoch == generation)
         await _send('reply', {'request': request, 'result': result});
-    } catch (_) {
+    } catch (e) {
       if (mounted && epoch == generation)
         await _send('reply', {
           'request': request,
-          'error': command == 'ai'
-              ? 'AI 方案暂不可用。请检查设置和网络，或重新生成。仍可使用本地路线。'
-              : '暂时无法读取或打开，原记录已保留，请稍后重试。'
+          'error': command == 'work' &&
+                  e is StateError &&
+                  e.message.length < 170 &&
+                  RegExp('[一-龥]').hasMatch(e.message)
+              ? e.message
+              : command == 'ai'
+                  ? 'AI 方案暂不可用。请检查设置和网络，或重新生成。仍可使用本地路线。'
+                  : '暂时无法读取或打开，原记录已保留，请稍后重试。'
         });
     }
   }

@@ -18,13 +18,13 @@ const points={
  change:['改变与验证','这次只换一个条件','将改变带进下一次行动，比较实际效果','设计一次改变','guide:change','sprout','fact',[34,35,55,36,40,45,46]],
  grow:['保留经验','下次还可以怎么做','把有用的做法及适用条件留给下一次，保留无效记录','查看实际经历','log','sprout','plan',[45,40,53,24,44,50,46,51]],
  learn:['选用知识','有没有值得试的观点','选一条观点，转成当前动作，再看它是否有帮助','选择参考方法','method','log','act',[27,28,30,31,36,54,32,34,29]],
- separate:['独立与预留','稳定保留的原功能','不自动接入目标，不读取历史或测评结果。预留页没有训练能力。','查看范围','index','layers','',[19,20,21,23,38,56,57,61,62,63]]
+ separate:['自选支持','按需参考与恢复','自己选择知识练习、记录和恢复安排。私人资料和测评分数默认留在原功能。','查看范围','index','layers','',[19,20,21,23,38,56,57,61,62,63]]
 }
 const mainLine=['aim','plan','act','fact','check']
 const helpGroups=[['内在困扰',['start','mind','rest','motive']],['外部困难',['resource','skill','people']],['原因交织',['unknown','change']]]
 const sourceName=id=>modules[id-1][0]
 const names=ids=>ids.map(sourceName).join(' · ')
-const sources=ids=>`<div class="sourceRow">${ids.map(id=>`<button type="button" data-go="module:${id-1}">${esc(sourceName(id))}</button>`).join('')}</div>`
+const sources=ids=>`<div class="sourceRow">${ids.map(id=>`<button type="button" data-go="${typeof workReady==='function'&&workReady(goal())&&workTitles[id]?workCmd(id):'module:'+(id-1)}">${esc(sourceName(id))}</button>`).join('')}</div>`
 const sourceList=k=>points[k][7]
 const cue=k=>points[k][0]
 const short=(s,n=32)=>s.length>n?s.slice(0,n-1)+'…':s

@@ -5,7 +5,10 @@ import '../data/db.dart';
 import 'realistic_optimism_models.dart';
 
 class RealisticOptimismDao {
-  Future<Database> _db() => AppDatabase.instance();
+  RealisticOptimismDao({Database? database}) : _database = database;
+  final Database? _database;
+
+  Future<Database> _db() => _database == null ? AppDatabase.instance() : Future.value(_database);
 
   Future<void> ensureTables() async {
     final db = await _db();

@@ -38,7 +38,7 @@ const goalPathways=(()=>{
   34:["有意识的改变","用户选定书中一段作为做法来源","不把阅读进度或媒体互动当作习惯改变",[["按章导入",54,"read","仅携带本人选择的资料定位"],["章节内容定位",36,"read","把选段转换成可观察动作候选"],["解析互动反馈链",35,"change","将一次反馈分支转成待试方法"],["预览互动",9,"skill","看完后自行选择是否开始现实试验"]]],
   35:["改变实验室","同一策略卡住，决定换一个条件","同一次试验只改一个关键因素，允许跳过",[["诊断与概念选择",36,"skill","把卡点对应到具体练习"],["启动试验",9,"change","记录原做法、新做法、验证条件和期限"],["标记这次无效",42,"review","更新原尝试，防止再次无条件推荐"],["再次尝试",64,"change","新尝试引用父尝试，必须重新核对前提"],["完成试验",46,"review","依据现实观察判断保留、撤回或再测"]]],
   36:["概念实践","不理解概念、不会操作、缺技能","提供可直接做的动作时跳过讲解",[["拆解概念",49,"probe","区分缺知识与缺资源"],["形成行为步骤",9,"first","把动词、对象、产物和顺序传给执行计划"],["生成演练情境",39,"talk","有沟通需求才开启角色演练"],["记下具体卡点",35,"change","确认下一次只练哪一步"],["保存训练执行",22,"review","区分模拟练习、实操与交付"]]],
-  37:["外部数据与待办","本人指定已有任务或明确开启同步","本地优先，登录、读取、写回、完成分别授权",[["OneNote定向同步",54,"host","只带选定页的标识和获准片段"],["从待办提取目标",48,"source","显示已有目标候选，合并前核对对象"],["价值目标步骤",9,"stages","关联原步骤与最低标准"],["詹姆斯意志训练投影",25,"cue","保留原任务与意志训练的对应关系"],["改变路径阻力判断",35,"diagnosis","区分资源不足与难启动"],["降级动作",9,"first","用户可先做小版本，最终要求不变"],["失败后的替代步骤",49,"alternatives","展示可改时、换资源和换路径的方案"],["保存失败成长记录",42,"review","对应同一失败，复用原复盘编号"],["抬高基线实践回填",15,"learn","观察是否能长期维持后再调默认量"],["未来意义记录",51,"why","只引用本人仍然认同的长期理由"],["标记已写回",64,"host","保存平台回执和来源版本，冲突时待本人处理"],["绑定远端任务编号",64,"host","建立本地步骤与远端任务的对应，重试不另建"]]],
+  37:["外部数据与待办","本人指定已有任务或明确开启同步","本地优先，登录、读取、写回、完成分别授权",[["OneNote · 选取已同步笔记",54,"host","从本机已同步资料选一页，仅带回允许的内容"],["从待办提取目标",48,"source","显示已有目标候选，合并前核对对象"],["价值目标步骤",9,"stages","关联原步骤与最低标准"],["詹姆斯意志训练投影",25,"cue","保留原任务与意志训练的对应关系"],["改变路径阻力判断",35,"diagnosis","区分资源不足与难启动"],["降级动作",9,"first","用户可先做小版本，最终要求不变"],["失败后的替代步骤",49,"alternatives","展示可改时、换资源和换路径的方案"],["保存失败成长记录",42,"review","对应同一失败，复用原复盘编号"],["抬高基线实践回填",15,"learn","观察是否能长期维持后再调默认量"],["未来意义记录",51,"why","只引用本人仍然认同的长期理由"],["标记已写回",64,"host","核对本地已有待办与步骤的关联，不发起云端写入"],["绑定已同步的待办编号",64,"host","建立本地步骤与远端任务的对应，重试不另建"]]],
   38:["语音素材","用户明确想要语音提示","独立服务，默认用普通通知，不自动上传或克隆声音",[["选择可用声音",60,"host","本人试听同意后记录音色标识"],["合成选定提示",60,"host","确认发送范围后只读非敏感短句"],["删除提示音",64,"host","撤下引用，回退到系统默认音"]]],
   39:["电影角色实验","想预演一次困难的对话","角色行为不推断现实中对方的态度",[["选择情境依据",3,"talk","提取想练的一类反应"],["生成或选择片段",36,"talk","比较不同沟通情境"],["对话演练",3,"say","保留本人选中的一句话，转向现实沟通"]]],
   40:["自我证据","从一次结果推断自己永远不行","保持情境范围，不自动写人格标签",[["自我标签检视",47,"predict","把标签改成能检验的具体预测"],["保存行为证据",46,"observation","关联原事实、场景及来源"],["检查证据力度",45,"learn","附样本范围和反例，待本人认可"],["周期回看",41,"review","看见付出、可控选择与变化"]]],
@@ -102,7 +102,7 @@ const goalPathways=(()=>{
  const oldExperiment=g=>g.experiments.find(x=>!x.feedback&&x.appliedTo===g.act.id)
  const joinName=o=>o.name+' → '+catalogue[o.to][0]
  const localHint=t=>'<p class="muted slim">'+esc(t)+'</p>'
- const header=(g,o)=>contextBar(g)+'<p class="slim">'+esc(short(g.act.name,68))+'</p>'+
+ const header=(g,o)=>contextBar(g)+(o.mode!=='host'&&workExact(o)&&workReady(g)?workOpButton(g,o):'')+'<p class="slim">'+esc(short(g.act.name,68))+'</p>'+
   '<div class="line wrap">'+small(joinName(o),'gray')+'</div>'+localHint(o.note+'。'+o.skip+'。')
  const homeKey=k=>'pathV2'+(k?':'+k:'')
  const guard=g=>{
@@ -191,8 +191,8 @@ const goalPathways=(()=>{
   const m=catalogue[id]
   if(!m)return show('此处尚无可联动的功能',contextBar(g)+link('返回','close'))
   const rows=opList.filter(o=>o.id===id)
-  show(m[0],contextBar(g)+localHint(m[1]+'。'+m[2]+'。')+rows.map(o=>choice(o.title,
-   o.mode==='host'?'仅原模块处理 · 不自动传回数据':o.ref&&!db.use?'知识参考已关闭':o.note,homeKey(o.key))).join('')+
+  show(m[0],contextBar(g)+localHint(m[1]+'。'+m[2]+'。')+(id<64&&workReady(g)?workLabel(id):'')+rows.map(o=>choice(o.title,
+   o.mode==='host'?workOpNote(o):o.ref&&!db.use?'知识参考已关闭':o.note,homeKey(o.key))).join('')+
    link('按当前情况找办法','pathV2'))
  }
 
@@ -226,8 +226,8 @@ const goalPathways=(()=>{
    }
    if(db.use&&event?.result&&(o.id===42||o.to===42||o.mode==='tal'))rows.push(talControls(g,event))
   }
-  if(host)add('去「'+esc(o.name)+'」原页','original:'+o.id)
-  return rows.some(Boolean)?'<details class="more"><summary>选用 App 中的记录或工具</summary><div class="ctas">'+rows.join('')+'</div>'+localHint('打开原页时由该模块处理。只有你选取或明确带回的内容才用于知行。')+'</details>':''
+  if(host)add(workTitles[o.id],workCmd(o.id))
+  return rows.some(Boolean)?'<details class="more"><summary>选用 App 中的记录或工具</summary><div class="ctas">'+rows.join('')+'</div>'+localHint('在专项中核对带入的内容。只将本人选择的结果保留在当前行动。')+'</details>':''
  }
  function branch(g,o){
   const event=task(g)
@@ -260,8 +260,7 @@ const goalPathways=(()=>{
    tal:()=>review(),
    alerts:()=>use('核实关键时刻','flow:slot','先核对时段和条件。')+
     (embedded&&!g.demo?use(g.alerts?'关闭目标提醒':'申请开启目标提醒','alerts','仅调整本目标的知行提醒。语音闹钟请在原页单独核对。'):''),
-   host:()=>localHint('这项操作留在原模块。知行不会凭打开页面就创建任务、读取私人资料或记作完成。')+
-    (original(g,o)?use('打开原页','original:'+o.id,'按原页的权限和提示操作。'):localHint('需要在 App 中切换至本人目标。')),
+   host:()=>workOpButton(g,o),
    source:()=>localHint('从已有来源核对记录。选择内容并确认后才会带入。')+(!native?localHint('请在 App 中切换至本人目标后选取。'):''),
    ai:()=>next('使用本地路线','49.4'),
    forecast:()=>next('我自己写一个可核对的预期','14.1'),
@@ -505,9 +504,11 @@ const goalPathways=(()=>{
   if(!g)return true
   if(cmd==='pathV2'){
    key=(key||'').replace(/^0(?=[1-9]\.)/,'')
-   if(guard(g))hub(g)
+   if(/^m\d+$/.test(key))fromModule(g,+key.slice(1))
+   else if(lookup.get(key)?.mode==='host')open(g,lookup.get(key))
+   else if(workReady(g)&&lookup.has(key)&&workExact(lookup.get(key))&&(guard(g)||blocked(g,lookup.get(key))))show(lookup.get(key).title,contextBar(g)+workOpButton(g,lookup.get(key))+link('返回当前行动','tab:today'))
+   else if(guard(g))hub(g)
    else if(lookup.has(key))open(g,lookup.get(key))
-   else if(/^m\d+$/.test(key))fromModule(g,+key.slice(1))
    else if(Object.hasOwn(groups,key))options(g,key)
    else hub(g)
    return true
@@ -522,7 +523,7 @@ const goalPathways=(()=>{
   }
   return true
  }
- return {entry,dispatch}
+ return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o))}
 })()
 function pathDispatch(cmd,key){return goalPathways.dispatch(cmd,key)}
 function pathTools(g){return goalPathways.entry(g)}

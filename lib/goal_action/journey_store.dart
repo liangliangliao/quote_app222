@@ -17,6 +17,7 @@ class JourneyStore {
   JourneyStore(this.database);
   final Future<Database> Function() database;
   static const table = 'goal_action_workspace';
+  static const receipts = 'goal_action_receipts';
   static Document decode(String body) {
     final doc = jsonDecode(body) as Document;
     if (doc['schema'] != 1 ||
@@ -61,6 +62,19 @@ class JourneyStore {
               where: 'slot=1 AND revision=?', whereArgs: [revision]) !=
           1) {
         throw StateError('Workspace changed');
+      }
+      // A deleted goal must not leave another copy of its returned text.
+      if ((await tx.rawQuery(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+              [receipts]))
+          .isNotEmpty) {
+        final ids = (data['goals'] as List).map((g) => g['id']).toSet();
+        for (final row
+            in await tx.query(receipts, columns: ['goal'], distinct: true)) {
+          if (!ids.contains(row['goal']))
+            await tx
+                .delete(receipts, where: 'goal=?', whereArgs: [row['goal']]);
+        }
       }
       return revision + 1;
     });

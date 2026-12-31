@@ -7,11 +7,14 @@ import '../data/kv_dao.dart';
 import 'mi_growth_models.dart';
 
 class MiGrowthDao {
+  MiGrowthDao({Database? database}) : _database = database;
+  final Database? _database;
+
   static const String profileKey = 'mi_growth_value_profile_v1';
   final KeyValueDao _kv = KeyValueDao();
 
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db: db);
     return db;
   }
@@ -82,7 +85,7 @@ class MiGrowthDao {
     await _kv.setString(profileKey, profile.copyWith(updatedAtMs: DateTime.now().millisecondsSinceEpoch).encode());
   }
 
-  Future<int> insertSession(MiGrowthSessionRecord record) async {
+  Future<int> insertSession(MiGrowthSessionRecord record, {bool createActions = true}) async {
     final database = await _db;
     final id = await database.insert('mi_growth_sessions', <String, Object?>{
       'created_at_ms': record.createdAtMs == 0 ? DateTime.now().millisecondsSinceEpoch : record.createdAtMs,
@@ -99,7 +102,7 @@ class MiGrowthDao {
       'risk_level': record.riskLevel,
       'strategy': record.strategy,
     });
-    if (record.nextAction.hasConcreteStep && record.riskLevel != 'crisis') {
+    if (createActions && record.nextAction.hasConcreteStep && record.riskLevel != 'crisis') {
       await insertAction(record.nextAction.copyWith(sourceSessionId: id));
     }
     return id;

@@ -183,9 +183,9 @@ const inventory=[
  },
  {
   "id": 19,
-  "type": "预留",
-  "when": "仅保留原入口说明",
-  "out": "原页尚无可执行的训练",
+  "type": "知识参考",
+  "when": "想借助一种可选的思想方法重新看待眼前的行动",
+  "out": "知行树中的自选观点、尝试动作及核对信号",
   "to": 0,
   "skip": "不参与推荐",
   "line": 462,
@@ -193,9 +193,9 @@ const inventory=[
  },
  {
   "id": 20,
-  "type": "预留",
-  "when": "仅保留原入口说明",
-  "out": "原页尚无可执行的训练",
+  "type": "知识参考",
+  "when": "想借助一种可选的思想方法重新看待眼前的行动",
+  "out": "知行树中的自选观点、尝试动作及核对信号",
   "to": 0,
   "skip": "不参与推荐",
   "line": 474,
@@ -203,9 +203,9 @@ const inventory=[
  },
  {
   "id": 21,
-  "type": "预留",
-  "when": "仅保留原入口说明",
-  "out": "原页尚无可执行的训练",
+  "type": "知识参考",
+  "when": "想借助一种可选的思想方法重新看待眼前的行动",
+  "out": "知行树中的自选观点、尝试动作及核对信号",
   "to": 0,
   "skip": "不参与推荐",
   "line": 486,
@@ -223,9 +223,9 @@ const inventory=[
  },
  {
   "id": 23,
-  "type": "独立",
-  "when": "用户在原应用核验名言语义",
-  "out": "文本核验结果只在原功能中使用",
+  "type": "自选支持",
+  "when": "需要核对两段表述或标题",
+  "out": "核对结论和待查差异",
   "to": 0,
   "skip": "不据此判断个人经历真假",
   "line": 505,
@@ -365,7 +365,7 @@ const inventory=[
   "id": 37,
   "type": "条件",
   "when": "实际计划被未知信息、资源或依赖卡住",
-  "out": "借用其问题树列出第一个必要前提",
+  "out": "在问题树里保存必要前提、核查动作和依据",
   "to": 49,
   "skip": "不自动读取或改写 OneNote 和 To Do",
   "line": 603,
@@ -373,9 +373,9 @@ const inventory=[
  },
  {
   "id": 38,
-  "type": "独立",
+  "type": "自选支持",
   "when": "用户单独选择声音或祝福",
-  "out": "留在原声音功能",
+  "out": "本人选定的短句、音色或合成结果",
   "to": 0,
   "skip": "不默认播报私密内容",
   "line": 610,
@@ -553,9 +553,9 @@ const inventory=[
  },
  {
   "id": 56,
-  "type": "独立",
+  "type": "自选支持",
   "when": "本人单独使用课程评估",
-  "out": "评估留在原功能",
+  "out": "自选课程练习，评估留在原功能",
   "to": 0,
   "skip": "不设为行动门槛",
   "line": 2653,
@@ -563,7 +563,7 @@ const inventory=[
  },
  {
   "id": 57,
-  "type": "独立",
+  "type": "自选支持",
   "when": "本人主动使用量表",
   "out": "个人量表结果独立保存",
   "to": 0,
@@ -603,9 +603,9 @@ const inventory=[
  },
  {
   "id": 61,
-  "type": "独立",
+  "type": "自选支持",
   "when": "主动选择听音乐",
-  "out": "保留在原功能",
+  "out": "仅带回本人选择的内容或安排",
   "to": 0,
   "skip": "不自动播放或算作目标进度",
   "line": 2690,
@@ -613,9 +613,9 @@ const inventory=[
  },
  {
   "id": 62,
-  "type": "独立",
+  "type": "自选支持",
   "when": "主动选择观影",
-  "out": "保留在原功能",
+  "out": "仅带回本人选择的内容或安排",
   "to": 0,
   "skip": "不自动播放或计作现实练习",
   "line": 2697,
@@ -623,9 +623,9 @@ const inventory=[
  },
  {
   "id": 63,
-  "type": "独立",
+  "type": "自选支持",
   "when": "主动选择浏览星空",
-  "out": "保留在原功能",
+  "out": "仅带回本人选择的内容或安排",
   "to": 0,
   "skip": "不强行连接到目标任务",
   "line": 2704,
@@ -698,7 +698,7 @@ function focusData(g){
  if(waitingCase(g)&&!activeHelp(g)&&!g.hold&&!['wait','prereq','pending','next','partial','confirm','paused','done'].includes(key)){cmd='moreHelp';label='处理剩下的困难'}
  return {key,name,label,cmd,ids,why,skip}
 }
-const nodeLink=id=>`<button class="station" data-go="module:${id-1}">${esc(({37:'问题树 · 必要前提',48:'向己 · 目标导师',49:'向己 · 未来军师',9:'ActionMind · 行动',46:'六模块证据成长'})[id]||sourceName(id).split(' · ')[0])}</button>`
+const nodeLink=id=>`<button class="station" data-go="${typeof workReady==='function'&&workReady(goal())&&workTitles[id]?workCmd(id):'module:'+(id-1)}" >${esc(({37:'问题树 · 必要前提',48:'向己 · 目标导师',49:'向己 · 未来军师',9:'ActionMind · 行动',46:'六模块证据成长'})[id]||sourceName(id).split(' · ')[0])}</button>`
 function pathOf(ids){
  return `<div class="stations">${ids.map((id,i)=>(i?'<span>→</span>':'')+nodeLink(id)).join('')}</div>`
 }
@@ -730,7 +730,7 @@ function precisionAssist(g){
 function detailRule(i){
  let g=goal(),r=inventory[i],n=focusData(g),direct=n.ids.includes(r.id),sources=inventory.filter(o=>o.to===r.id)
  const html=`<div class="row wrap">${small(modules[i][1]+' '+modules[i][3],'gray')}${small(r.type)}${direct?small('此刻相关','green'):''}</div>
- ${r.to?btn('按具体功能处理','pathV2:m'+r.id,'soft gap','route'):''}
+ ${typeof workReady==='function'&&workReady(g)?`<div class="workChips">${workLabel(r.id)}${[19,20,21].includes(r.id)?'':btn('更多具体功能','pathV2:m'+r.id,'min','route')}</div>`:r.to?btn('按具体功能处理','pathV2:m'+r.id,'soft gap','route'):''}
  ${allowedToAct(g)&&r.to?showSource(r.id):""}
  <div class="flowsteps"><div><small>什么时候介入</small><p>${esc(r.when)}</p></div>
  <div><small>什么时候跳过</small><p>${esc(r.skip)}</p></div>
@@ -738,7 +738,7 @@ function detailRule(i){
  ${r.to?`<p class="muted gap">通常交给</p>${pathOf([r.id,r.to])}<p class="slim">${esc(inventory[r.to-1].when)}时，才继续这一步。</p>`:''}
  ${sources.length?`<p class="muted gap">可接收这些功能的结果</p><div class="sourceRow">${sources.map(o=>nodeLink(o.id)).join('')}</div>`:''}
  <div class="hint gap"><strong>当前状态 · ${n.name}</strong>${direct?'这项能力参与当前处理。':'当前不自动调用。'}${esc(n.why)}</div>
- ${[19,20,21].includes(r.id)?'':btn('打开原模块，返回后选择带回内容','original:'+r.id,'soft gap')}`
+ ${typeof workReady==='function'&&workReady(g)?link('携带当前行动选择其他专项','workMenu'):hint('在 App 中切换至本人目标后可以办理并带回结果。')}`
  show(r.name,html,r.to&&direct?n.label:'回到地图',r.to&&direct?n.cmd:'atlas','返回目录','index')
 }
 function timing(){
@@ -800,7 +800,7 @@ function customRoutes(cmd,k){
    if(g.remaining?.act===g.act.id)g.remaining.picks=g.remaining.picks.filter(k=>k!=='resource')
    finish('已核实，原行动等你开始','today');return true
  }
- if(cmd==='explain'){const n=focusData(g);show('为什么是这一步',contextBar(g)+activeTrace(g)+'<p class="muted slim">点功能名可以查看它的介入条件和去向。你可以跳过建议。</p>');return true}
+ if(cmd==='explain'){const n=focusData(g);show('为什么是这一步',contextBar(g)+activeTrace(g)+'<p class="muted slim">点功能名可以处理当前行动。你可以跳过建议。</p>');return true}
  if(cmd==='timing'){timing();return true}
  if(cmd==='remainder'){remainingPart();return true}
  if(cmd==='gate'){setGate(k);return true}

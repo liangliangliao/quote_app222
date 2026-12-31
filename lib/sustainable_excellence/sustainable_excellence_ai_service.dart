@@ -264,6 +264,22 @@ class SustainableExcellenceAiService {
   }
 
 
+  SustainableExcellenceCase localCase(String goal, String state) =>
+      _buildFallbackCase(userGoal: goal, userState: state,
+          source: 'goal_action', provider: 'local', modelLabel: '本地策略');
+
+  /// Local exercises for an existing work item. Never creates another To Do.
+  ({String mode, String reframe, String starter, String sample}) localExercises(
+      String goal, String state) {
+    final item = localCase(goal, state);
+    final scan = _fallbackPerfectionismScan(item, state);
+    final reframe = _fallbackProcessReframe(item, goal, state);
+    final practices = scan['practices'] as List<Map<String, dynamic>>;
+    String steps(int i) => (practices[i]['steps'] as List<String>).join('，');
+    return (mode: scan['mode'].toString(), reframe: reframe['low_pressure_method'].toString(),
+        starter: steps(1), sample: steps(0));
+  }
+
   Map<String, dynamic> _fallbackPerfectionismScan(SustainableExcellenceCase item, String userInput) {
     final text = userInput.toLowerCase();
     final high = _hasAny(text, const <String>['完美', '提交', '反复', '害怕', '失败', '评价', '不敢']);

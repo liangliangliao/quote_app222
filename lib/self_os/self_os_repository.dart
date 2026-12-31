@@ -36,6 +36,15 @@ class SelfOsRepository {
                 'CREATE TABLE profile (id INTEGER PRIMARY KEY CHECK(id = 1), document TEXT NOT NULL)');
           }));
 
+  /// Load the linked case without reading the rest of a person's history.
+  Future<SelfOsCase?> loadCase(String id) async {
+    final rows = await (await database)
+        .query('cases', where: 'id = ?', whereArgs: [id], limit: 1);
+    return rows.isEmpty
+        ? null
+        : SelfOsCase.fromJson(osMap(jsonDecode(rows.single['document']! as String)));
+  }
+
   Future<List<SelfOsCase>> loadCases() async {
     final rows =
         await (await database).query('cases', orderBy: 'updated_at DESC');

@@ -10,11 +10,14 @@ import 'second_thought_models.dart';
 ///
 /// 只创建 second_thought_* 数据表，不改写、不复用其他模块表结构。
 class SecondThoughtDao {
+  SecondThoughtDao({Database? database}) : _database = database;
+  final Database? _database;
+
   static const String profileKey = 'second_thought_value_profile_v1';
   final KeyValueDao _kv = KeyValueDao();
 
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db: db);
     return db;
   }

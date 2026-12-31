@@ -14,3 +14,13 @@
 .proofRow .text{margin:5px 14px 0 0}
 .sheetBody label input[type=checkbox]{accent-color:#1e6c69}
 @media(max-width:540px){.desk{margin-block:12px;padding:12px}.deskActions>.btn{font-size:.85rem;padding:8px 10px}.deskLinks>.item{padding:8px 0}.deskAdvice{font-size:.88rem}}
+
+.workDesk{padding:14px 0 2px;margin-top:14px;border-top:1px solid #dfe8ef}
+.workChips{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0 4px}
+.workChips .btn{white-space:normal;max-width:100%;height:auto;min-height:42px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
+.workRecent{margin:10px 0 6px;padding:3px 12px 9px;background:#f0f7f6;border-radius:14px}
+.workReceipt{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:8px 0}
+.workReceipt .pill,.workReceipt .badge{justify-self:start}
+.workReceipt p,.workReceipt small,.workRecent small,.workList .itbody{white-space:pre-line;overflow-wrap:anywhere}
+.workList .item{width:100%;text-align:left}
+.workList{padding-top:8px}

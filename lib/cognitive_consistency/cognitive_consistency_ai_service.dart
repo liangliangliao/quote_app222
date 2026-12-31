@@ -1071,6 +1071,9 @@ $evidence''';
     });
   }
 
+  CcPlanResult localDissonance(String goal, String event, String value) =>
+      _fallback(goal, event, value, const {}, scene: 'dissonance');
+
   CcPlanResult _fallback(String userGoal, String userContext, String userValues, Map<String, String> state, {String scene = 'target'}) {
     final goal = userGoal.trim().isEmpty ? '这个目标' : userGoal.trim();
     final values = userValues.trim().isEmpty ? '成长、自由或责任' : userValues.trim();

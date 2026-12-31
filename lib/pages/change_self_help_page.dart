@@ -85,7 +85,21 @@ String _ppgGradeLabelCn(String g) {
 /// - 客观：手机后置摄像头 PPG（心率 + HRV RMSSD 估算）
 /// - 可选：Fitbit 数据同步（心率、睡眠、HRV 等）
 class ChangeSelfHelpPage extends StatefulWidget {
-  const ChangeSelfHelpPage({super.key});
+  static String zoneAdvice(String zone) {
+    switch (zone) {
+      case '舒适区':
+        return '你当前较稳定。可以尝试一个“小挑战”：把目标分解到 10 分钟能完成的下一步。';
+      case '学习区':
+        return '你处在可成长的张力区间。建议：设定 25 分钟专注 + 5 分钟恢复；结束后做一次身体扫描/伸展。';
+      case '恐慌区':
+      default:
+        return '唤醒水平偏高。先做“降唤醒”：4-6 呼吸（吸 4 秒、呼 6 秒）× 3 轮；把任务缩小到“最小下一步”。必要时暂停并寻求支持。';
+    }
+  }
+
+  const ChangeSelfHelpPage({super.key, this.qualityOnly = false});
+  /// Keep the sensor session private and do not run the Fitbit sync on this route.
+  final bool qualityOnly;
 
   @override
   State<ChangeSelfHelpPage> createState() => _ChangeSelfHelpPageState();
@@ -165,7 +179,7 @@ class _ChangeSelfHelpPageState extends State<ChangeSelfHelpPage> {
   @override
   void initState() {
     super.initState();
-    _reloadBaselinesAndFitbit();
+    if (!widget.qualityOnly) _reloadBaselinesAndFitbit();
   }
 
   @override
@@ -339,17 +353,7 @@ class _ChangeSelfHelpPageState extends State<ChangeSelfHelpPage> {
     return '学习区';
   }
 
-  String _zoneAdvice(String zone) {
-    switch (zone) {
-      case '舒适区':
-        return '你当前较稳定。可以尝试一个“小挑战”：把目标分解到 10 分钟能完成的下一步。';
-      case '学习区':
-        return '你处在可成长的张力区间。建议：设定 25 分钟专注 + 5 分钟恢复；结束后做一次身体扫描/伸展。';
-      case '恐慌区':
-      default:
-        return '唤醒水平偏高。先做“降唤醒”：4-6 呼吸（吸 4 秒、呼 6 秒）× 3 轮；把任务缩小到“最小下一步”。必要时暂停并寻求支持。';
-    }
-  }
+  String _zoneAdvice(String zone) => ChangeSelfHelpPage.zoneAdvice(zone);
 
   // =======================
   // Camera PPG
@@ -1679,6 +1683,16 @@ class _ChangeSelfHelpPageState extends State<ChangeSelfHelpPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.qualityOnly) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('测量与信号质量')),
+        body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('仅供自助参考。信号不足时无法判断，可随时结束。读数不会传给知行。'),
+          const SizedBox(height: 12),
+          _buildPpgCard(),
+        ])),
+      );
+    }
     final inputs = ArousalInputs(
       stai6Prorated: _stai6Prorated(),
       arousal0To100: _arousal,

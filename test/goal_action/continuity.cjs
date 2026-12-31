@@ -63,6 +63,10 @@ route('editAct')
 input({an:g.act.name,af:'try something different',ad:day(3),at:'11:30',am:'20',req:g.act.need})
 route('saveAction')
 assert.ok(!trial.appliedTo)
+assert.equal(workTitles.length,64)
+for(let i=1;i<=63;i++){
+ assert.ok(workTitles[i]&&workCmd(i).startsWith('handoff:'+i+'.'))
+}
 console.log('PASS paused plans, rescheduling, replaced trial isolation')
 console.log('PASS edit, retry, follow-up, missed appointments, conflicts, proof and review deduplication')
 `)
@@ -71,6 +75,7 @@ const discover=fs.readFileSync('lib/pages/discover_page.dart','utf8')
 const rows=JSON.parse(fs.readFileSync('assets/goal_action/links.js','utf8').split('const inventory=')[1].split('// Explicit')[0])
 for(const {id,name} of rows){
   if(!(id<42?drawer:discover).includes("title: '"+name+"'"))throw Error(name)
-  if(id>41&&!discover.includes("'"+name+"' =>")&&id!==44)throw Error(name)
+  if(id>41&&discover.includes("'"+name+"' =>"))throw Error('obsolete home route for '+name)
 }
-console.log('PASS drawer and discovery destinations')
+if(drawer.includes('_openJourneyModule')||discover.includes('openForJourney')) throw Error('Generic page jump still active')
+console.log('PASS 63 drawer/discovery names and exact operation destinations')

@@ -211,7 +211,7 @@ function startPractice(i,pre={}){
  const example={8:['闹钟响后又想继续睡','坐起来，双脚落地'],33:['我说不清项目经历','不看稿试讲一个缺陷案例'],37:['单程通勤不超过30分钟','岗位地址和实际路线'],36:['构造异常输入','项目里的范例用例'],51:['争取合适的工作','避免过长通勤'],25:['早餐后','打开测试文档'],29:['精力不足','离开屏幕休息一会儿']}[i]||[]
  let body=i===60?field('arrDay','到达日期',pre.date||(a.date>=day()?a.date:day(1)),'','date')+field('arrAt',q,pre.at||a.time||'09:00','','time')+pair(field('by',w,pre.y||45,'','number'),field('margin','另留多少分钟？',pre.buffer||15,'','number'))+field('way','到点先做什么？',pre.via||a.first||'','准备材料并出发')+'<p class="muted slim">保存后可开启系统提醒，语音闹钟需单独设置。</p>':
  field('bx',q+(choice?'（选填）':''),x0||'',example[0]||'写一条具体内容')+field('by',w+(choice?'（选填）':''),y0||'',example[1]||'用自己的话填写')
- if(i===51)body=btn('带入意志之镜已选路线','mirrorChoice','soft gap')+btn('打开意志之镜','original:51','text')+body
+ if(i===51)body=btn('带入意志之镜已选路线','mirrorChoice','soft gap')+body
  if(choice)body+=field('bound','我一定要保留的条件',pre.rule??p.rule??'','例如，单程通勤不超过30分钟')+selector('leadMode','这次想优先做什么？',[['verify','先核实条件，再投入'],['compare','先比较不同的备选'],['sample','条件满足后先做小样']],pre.mode||p.mode)+field('maxTime','第一步预留多少分钟？（可选）',pre.mins||p.mins||'','例如，15','number')+`<div class="ctas">${link('维持原计划','close') }${link('暂时放下','pause') }${link('先不设条件','clearPolicy')}</div>`
  if([15,17,24,34,40,42,45,50,55].includes(i))body+=field('btest','下次怎样验证？（选填）',pre.test||'','写一条能观察的变化')
  if(i===59)body+=field('maxTime','本次预计用时（分钟）',pre.mins||5,'','number')

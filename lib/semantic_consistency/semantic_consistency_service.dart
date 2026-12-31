@@ -19,6 +19,36 @@ class SemanticConsistencyService {
   final UnifiedAiService _aiService;
   final GlobalAiRequestSettings _requestSettings = GlobalAiRequestSettings();
 
+  /// Apply the same local recall rules used before remote reranking.
+  List<String> rankLocally(String query, String texts) {
+    final ranked = <_ScoredText>[];
+    for (final text in _splitCandidates(texts)) {
+      final surface = _surfaceStats(query, text);
+      final local = _localSemanticRecallAnalysis(query, text, surface);
+      final score = surface.sameNormalized ? 1.0 :
+          min(local.scoreCap ?? 1.0, max(local.score, _lexicalSimilarity(query, text)));
+      ranked.add(_ScoredText(text: text, score: score));
+    }
+    ranked.sort((a, b) => b.score.compareTo(a.score));
+    return ranked.map((item) => item.text).toList(growable: false);
+  }
+
+  /// Compare volunteered excerpts locally without embedding calls or history writes.
+  ({String common, String difference, String relation}) compareLocally(String a, String b) {
+    final surface = _surfaceStats(a, b);
+    if (surface.sameNormalized) {
+      return (common: '两段文字规范化后相同。', difference: '仍应核实来源与适用条件。', relation: 'same_normalized');
+    }
+    final analysis = _buildLocalCommonalityAssessment(a, b, null);
+    final recall = _localSemanticRecallAnalysis(a, b, surface);
+    return (
+      common: analysis.commonAspects.take(2).join(' '),
+      difference: surface.suspiciousShortReorder ? recall.keyDifference :
+          (analysis.differentAspects.isEmpty ? analysis.keyDifference : analysis.differentAspects.take(2).join(' ')),
+      relation: analysis.relation,
+    );
+  }
+
   Future<SemanticConsistencyResult> check({
     required String textA,
     required String textB,

@@ -11,7 +11,8 @@ class ScaleAnswerPage extends StatefulWidget {
   final int scaleId;
   final String scaleName;
   final String userId;
-  const ScaleAnswerPage({super.key, required this.scaleId, required this.scaleName, required this.userId});
+  final bool fromJourney;
+  const ScaleAnswerPage({super.key, this.fromJourney = false, required this.scaleId, required this.scaleName, required this.userId});
 
   @override
   State<ScaleAnswerPage> createState() => _ScaleAnswerPageState();
@@ -68,7 +69,7 @@ class _ScaleAnswerPageState extends State<ScaleAnswerPage> {
       return;
     }
     // 检查自动报告开关
-    final autoEnabled = await _configDao.getAutoReportEnabled();
+    final autoEnabled = !widget.fromJourney && await _configDao.getAutoReportEnabled();
     if (autoEnabled) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -93,21 +94,26 @@ class _ScaleAnswerPageState extends State<ScaleAnswerPage> {
       final String level = (result['level'] ?? '').toString();
       final String report = (result['report'] ?? '').toString();
       // 评分完成后等待 5 秒以模拟生成报告的等待时间
-      await Future.delayed(const Duration(seconds: 5));
+      if (!widget.fromJourney) await Future.delayed(const Duration(seconds: 5));
       if (!mounted) return;
-      // 跳转到结果页（替换当前页）
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => ScaleResultPage(
-            scaleId: widget.scaleId,
-            userId: widget.userId,
-            scaleName: widget.scaleName,
-            totalScore: totalScore,
-            level: level,
-            reportText: report,
-          ),
+      final route = MaterialPageRoute<void>(
+        builder: (_) => ScaleResultPage(
+          scaleId: widget.scaleId,
+          userId: widget.userId,
+          scaleName: widget.scaleName,
+          totalScore: totalScore,
+          level: level,
+          reportText: report,
+          fromJourney: widget.fromJourney,
         ),
       );
+      if (widget.fromJourney) {
+        // Keep the caller awaiting this route until the user leaves results.
+        await Navigator.of(context).push<void>(route);
+        if (mounted) Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).pushReplacement(route);
+      }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -182,7 +188,7 @@ class _ScaleAnswerPageState extends State<ScaleAnswerPage> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
-                          onPressed: _submitting ? null : _submit,
+                          onPressed: _submitting || _items.isEmpty ? null : _submit,
                           child: const Text('提交答卷'),
                         ),
                       ),

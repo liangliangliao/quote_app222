@@ -10,13 +10,16 @@ import 'act_compass_models.dart';
 ///
 /// 只创建 act_compass_* 数据表与 act_compass_* KV，避免与其他模块融合。
 class ActCompassDao {
+  ActCompassDao({Database? database}) : _database = database;
+  final Database? _database;
+
   static const String profileKey = 'act_compass_profile_v1';
   static const String radarKey = 'act_compass_flex_radar_v1';
 
   final KeyValueDao _kv = KeyValueDao();
 
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db: db);
     return db;
   }
@@ -136,7 +139,7 @@ class ActCompassDao {
     await _kv.setString(radarKey, radar.encode());
   }
 
-  Future<int> insertSession(ActCompassSessionRecord record) async {
+  Future<int> insertSession(ActCompassSessionRecord record, {bool createActions = true}) async {
     final database = await _db;
     final now = DateTime.now().millisecondsSinceEpoch;
     final id = await database.insert('act_compass_sessions', <String, Object?>{
@@ -159,7 +162,7 @@ class ActCompassDao {
       'output_mode': record.outputMode,
       'raw_json': record.rawJson,
     });
-    if (record.actionCard.hasAction && !record.isSafetyRisk) {
+    if (createActions && record.actionCard.hasAction && !record.isSafetyRisk) {
       await insertAction(record.actionCard.copyWith(sourceSessionId: id));
     }
     return id;

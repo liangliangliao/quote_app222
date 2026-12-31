@@ -884,6 +884,7 @@ class TodoGoalDao {
   }
 
   Future<String> createActionStep({
+    DatabaseExecutor? executor,
     required String goalId,
     required String sourceTaskId,
     required String title,
@@ -905,7 +906,7 @@ class TodoGoalDao {
     String actionType = 'result',
     String experienceIntention = '',
   }) async {
-    final db = await _db;
+    final db = executor ?? await _db;
     final now = DateTime.now().millisecondsSinceEpoch;
     final stepId = newId('todo_step_goal');
     final normalizedParentId = parentStepId.trim();
@@ -1138,8 +1139,61 @@ class TodoGoalDao {
     }
   }
 
-  Future<void> markStepWrittenBack({required String stepId, required String remoteTaskId}) async {
-    final db = await _db;
+  /// The caller has checked the local Microsoft task version in this same
+  /// transaction. Reuse the leaf's step and never overwrite a different link.
+  Future<String> bindPrerequisiteTask(
+    Transaction tx, {
+    required String goalId,
+    required String nodeId,
+    required String action,
+    required String taskId,
+    required String listId,
+  }) async {
+    final rows = await tx.rawQuery('''
+      SELECT n.*, g.source_task_id FROM goal_problem_nodes n
+      JOIN goal_solution_plans p ON n.goal_id=p.goal_id AND p.solution_id=n.solution_id
+      JOIN goal_profiles g ON g.goal_id=n.goal_id
+      WHERE n.goal_id=? AND n.node_id=? AND n.parent_node_id=?
+        AND g.status='active' AND p.status!='archived' AND p.is_selected=1
+        AND n.status IN ('not_started','in_progress')
+        AND NOT EXISTS (SELECT 1 FROM goal_problem_nodes c WHERE c.parent_node_id=n.node_id)
+    ''', [goalId, nodeId, '$goalId-root']);
+    if (rows.length != 1) throw StateError('核查节点已变化，请重新核对。');
+    final node = TodoGoalProblemNode.fromMap(rows.single);
+    if (node.displayAction != action || !node.hasConcreteActionContract ||
+        node.resolvedDependencyNodeIds.isNotEmpty) {
+      throw StateError('行动或前置条件已变化，请重新核对。');
+    }
+    final steps = await tx.query('goal_action_steps',
+        where: 'goal_id=? AND source_node_id=?', whereArgs: [goalId, nodeId]);
+    if (steps.length > 1 || (steps.isNotEmpty &&
+        (!['not_started','in_progress','ready','planned'].contains(steps.single['status']) ||
+        steps.single['title'] != action))) {
+      throw StateError('原步骤已更改，无法唯一匹配，请先核对。');
+    }
+    final stepId = steps.isEmpty
+        ? await createStepFromProblemNode(node,
+            sourceTaskId: rows.single['source_task_id'] as String, executor: tx)
+        : steps.single['step_id'] as String;
+    final remote = steps.isEmpty ? '' : steps.single['remote_task_id'] ?? '';
+    final links = await tx.query('goal_sync_links', where: 'local_step_id=?',
+        whereArgs: [stepId]);
+    if ((remote != '' && remote != taskId) ||
+        links.any((r) => r['todo_task_id'] != taskId || r['todo_list_id'] != listId)) {
+      throw StateError('此步骤已有不同的待办，已保留原关联。');
+    }
+    if (remote == '' || steps.single['write_back_to_todo'] != 1) {
+      await markStepWrittenBack(stepId: stepId, remoteTaskId: taskId, executor: tx);
+    }
+    if (links.isEmpty) {
+      await addSyncLink(goalId: goalId, localStepId: stepId, todoListId: listId,
+          todoTaskId: taskId, syncDirection: 'existing_todo', executor: tx);
+    }
+    return stepId;
+  }
+
+  Future<void> markStepWrittenBack({required String stepId, required String remoteTaskId, DatabaseExecutor? executor}) async {
+    final db = executor ?? await _db;
     await db.update(
       'goal_action_steps',
       <String, Object?>{'write_back_to_todo': 1, 'remote_task_id': remoteTaskId, 'updated_at_ms': DateTime.now().millisecondsSinceEpoch},
@@ -1253,8 +1307,9 @@ class TodoGoalDao {
     required String todoListId,
     required String todoTaskId,
     String syncDirection = 'goal_to_todo',
+    DatabaseExecutor? executor,
   }) async {
-    final db = await _db;
+    final db = executor ?? await _db;
     await db.insert('goal_sync_links', <String, Object?>{
       'goal_id': goalId,
       'local_step_id': localStepId,
@@ -1499,7 +1554,88 @@ class TodoGoalDao {
     required List<TodoGoalSolutionPlan> plans,
   }) async {
     if (plans.isEmpty) return;
+    await _insertPlans(
+      db: await _db,
+      goalId: goalId,
+      sourceTaskId: sourceTaskId,
+      plans: plans,
+    );
+  }
+
+  /// A local manual goal, with one selected plan and its actual problem tree.
+  /// Never reanalyse or replace an existing plan (or create Microsoft tasks).
+  Future<void> createPrerequisiteTree({
+    required String goalId,
+    required String title,
+    required String standard,
+    required String action,
+    required TodoGoalSolutionPlan plan,
+    required Map<String, String> nodeIds,
+    String appendTo = '',
+  }) async {
     final db = await _db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final taskId = 'manual_goal_$goalId';
+    await db.transaction((tx) async {
+      if (appendTo.isNotEmpty) {
+        // Only append a sibling. Never erase children, earlier efforts or plans.
+        final root = await tx.rawQuery('''
+          SELECT r.node_id FROM goal_problem_nodes r
+          JOIN goal_profiles g ON g.goal_id = r.goal_id
+          JOIN goal_solution_plans p ON p.solution_id = r.solution_id AND p.goal_id = r.goal_id
+          WHERE r.node_id = ? AND r.goal_id = ? AND r.solution_id = ?
+            AND r.status IN ('not_started', 'in_progress')
+            AND p.is_selected = 1 AND p.status != 'archived' AND g.status = 'active'
+            AND g.source_task_id = ?
+        ''', [nodeIds['root'], goalId, appendTo, taskId]);
+        if (root.length != 1) throw StateError('原问题树已变更，请重新核对。');
+        await _insertProblemNodes(
+          db: tx, goalId: goalId, solutionId: appendTo,
+          nodes: plan.nodes.where((n) => n.tempParentNodeId == 'root').toList(),
+          nodeIds: nodeIds, now: now,
+        );
+        await tx.rawUpdate('''
+          UPDATE goal_solution_plans SET
+            key_assumptions = TRIM(COALESCE(key_assumptions,'') || char(10) || ?),
+            updated_at_ms = ? WHERE solution_id = ?
+        ''', [plan.keyAssumptions, now, appendTo]);
+        await tx.rawUpdate('''
+          UPDATE goal_profiles SET
+            key_uncertainties = TRIM(COALESCE(key_uncertainties,'') || char(10) || ?),
+            updated_at_ms = ? WHERE goal_id = ?
+        ''', [plan.keyAssumptions, now, goalId]);
+        return;
+      }
+      final existing = await tx.query('goal_profiles', columns: ['goal_id'],
+          where: 'goal_id = ?', whereArgs: [goalId]);
+      if (existing.isNotEmpty) throw StateError('问题树已保存，请重新打开核对。');
+      await tx.insert('goal_profiles', {
+        'goal_id': goalId,
+        'source_type': 'manual_input',
+        'source_task_id': taskId,
+        'source_list_id': 'manual_input',
+        'goal_title': title,
+        'result_goal': standard.isEmpty ? title : standard,
+        'process_goal': action,
+        'key_uncertainties': plan.keyAssumptions,
+        'ai_provider': 'local',
+        'ai_used_fallback': 1,
+        'created_at_ms': now,
+        'updated_at_ms': now,
+      });
+      await _insertPlans(db: tx, goalId: goalId, sourceTaskId: taskId,
+          plans: [plan], selectFirst: true, nodeIds: nodeIds);
+    });
+  }
+
+  Future<void> _insertPlans({
+    required DatabaseExecutor db,
+    required String goalId,
+    required String sourceTaskId,
+    required List<TodoGoalSolutionPlan> plans,
+    bool selectFirst = false,
+    Map<String, String> nodeIds = const {},
+  }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     for (var i = 0; i < plans.length; i++) {
       final plan = plans[i];
@@ -1526,8 +1662,8 @@ class TodoGoalDao {
         'stop_conditions': plan.stopConditions,
         'user_choice_guidance': plan.userChoiceGuidance,
         'reference_cases': plan.referenceCases,
-        'is_selected': 0,
-        'status': 'candidate',
+        'is_selected': selectFirst && i == 0 ? 1 : 0,
+        'status': selectFirst && i == 0 ? 'selected' : 'candidate',
         'sort_order': plan.sortOrder == 0 ? i : plan.sortOrder,
         'raw_json': jsonEncode(plan.toJson()),
         'created_at_ms': now,
@@ -1554,7 +1690,7 @@ class TodoGoalDao {
           },
         ),
       );
-      await _insertProblemNodes(db: db, goalId: goalId, solutionId: solutionId, nodes: plan.nodes, now: now);
+      await _insertProblemNodes(db: db, goalId: goalId, solutionId: solutionId, nodes: plan.nodes, now: now, nodeIds: nodeIds);
     }
   }
 
@@ -1606,12 +1742,13 @@ class TodoGoalDao {
     required String solutionId,
     required List<TodoGoalProblemNode> nodes,
     required int now,
+    Map<String, String> nodeIds = const {},
   }) async {
     if (nodes.isEmpty) return;
-    final tempToReal = <String, String>{};
+    final tempToReal = <String, String>{...nodeIds};
     for (var i = 0; i < nodes.length; i++) {
       final tempId = nodes[i].tempNodeId.trim().isEmpty ? 'node_${i + 1}' : nodes[i].tempNodeId.trim();
-      tempToReal[tempId] = newId('todo_node_${i + 1}');
+      tempToReal[tempId] = nodeIds[tempId] ?? newId('todo_node_${i + 1}');
     }
     for (var i = 0; i < nodes.length; i++) {
       final n = nodes[i];
@@ -1743,33 +1880,51 @@ class TodoGoalDao {
     return listProblemNodes(solutionId: selected.solutionId);
   }
 
-  Future<void> updateProblemNodeStatus(String nodeId, String status, {String completionNote = '', String aiReviewJson = ''}) async {
+  Future<void> updateProblemNodeStatus(String nodeId, String status, {
+    String completionNote = '',
+    String aiReviewJson = '',
+    String? expectedGoal,
+    int? expectedUpdate,
+  }) async {
     final db = await _db;
     final normalized = status.trim().isEmpty ? 'not_started' : status.trim();
     final now = DateTime.now().millisecondsSinceEpoch;
-    await db.update(
-      'goal_problem_nodes',
-      <String, Object?>{
-        'status': normalized,
-        'completion_note': completionNote,
-        if (aiReviewJson.trim().isNotEmpty) 'ai_review_json': aiReviewJson,
-        'updated_at_ms': now,
-      },
-      where: 'node_id = ?',
-      whereArgs: [nodeId],
-    );
-    if (normalized == 'completed' || normalized == 'failed') {
-      await db.update(
-        'goal_action_steps',
+    await db.transaction((tx) async {
+      final changed = await tx.update(
+        'goal_problem_nodes',
         <String, Object?>{
-          'status': normalized == 'completed' ? 'completed' : 'blocked',
-          'completed_at_ms': normalized == 'completed' ? now : 0,
+          'status': normalized,
+          'completion_note': completionNote,
+          if (aiReviewJson.trim().isNotEmpty) 'ai_review_json': aiReviewJson,
           'updated_at_ms': now,
         },
-        where: 'source_node_id = ? AND status != ?',
-        whereArgs: [nodeId, 'completed'],
+        where: expectedGoal == null ? 'node_id = ?' : '''
+          node_id = ? AND goal_id = ? AND updated_at_ms = ?
+          AND status IN ('not_started', 'in_progress', 'failed')
+          AND solution_id IN (
+            SELECT p.solution_id FROM goal_solution_plans p
+            JOIN goal_profiles g ON p.goal_id=g.goal_id
+            WHERE g.status='active' AND p.is_selected=1 AND p.status!='archived'
+          )
+        ''',
+        whereArgs: [nodeId, if (expectedGoal != null) ...[expectedGoal, expectedUpdate]],
       );
-    }
+      if (expectedGoal != null && changed != 1) {
+        throw StateError('节点已更新或当前方案已改变，请重新核对。');
+      }
+      if (normalized == 'completed' || normalized == 'failed') {
+        await tx.update(
+          'goal_action_steps',
+          <String, Object?>{
+            'status': normalized == 'completed' ? 'completed' : 'blocked',
+            'completed_at_ms': normalized == 'completed' ? now : 0,
+            'updated_at_ms': now,
+          },
+          where: 'source_node_id = ? AND status != ?',
+          whereArgs: [nodeId, 'completed'],
+        );
+      }
+    });
   }
 
   Future<String> addAlternativeProblemNode({
@@ -1825,8 +1980,9 @@ class TodoGoalDao {
     return nodeId;
   }
 
-  Future<String> createStepFromProblemNode(TodoGoalProblemNode node, {String sourceTaskId = ''}) async {
+  Future<String> createStepFromProblemNode(TodoGoalProblemNode node, {String sourceTaskId = '', DatabaseExecutor? executor}) async {
     return createActionStep(
+      executor: executor,
       goalId: node.goalId,
       sourceTaskId: sourceTaskId,
       sourceNodeId: node.nodeId,

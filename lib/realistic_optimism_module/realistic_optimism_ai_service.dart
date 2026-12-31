@@ -76,6 +76,9 @@ class RealisticOptimismAiService {
     return null;
   }
 
+  RealisticOptimismCase localCase(String input) =>
+      _buildLocalCase(userInput: input, source: 'goal_action', modelLabel: '本地策略');
+
   RealisticOptimismCase _buildLocalCase({required String userInput, required String source, required String modelLabel}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final text = userInput.trim().isEmpty ? '我想改变一个目标，但还没有写清楚。' : userInput.trim();

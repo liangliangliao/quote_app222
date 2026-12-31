@@ -426,7 +426,7 @@ class _Scope {
 
 // The native picker keeps unselected observations, self-labels and ratings
 // outside the WebView. Only the displayed subset of one item is returned.
-Future<List<Document>> _choices(Database db, int module) async {
+Future<List<Document>> nativeObservations(Database db, int module) async {
   if (module == 22) {
     final records =
         await BehaviorTrackingDao(database: () async => db).recent(limit: 120);
@@ -483,7 +483,7 @@ Future<List<Document>> _choices(Database db, int module) async {
 }
 
 Future<Document?> _pick(BuildContext context, Database db, int module) async {
-  final choices = await _choices(db, module);
+  final choices = await nativeObservations(db, module);
   if (!context.mounted) return null;
   return showModalBottomSheet<Document>(
       context: context,

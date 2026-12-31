@@ -276,8 +276,9 @@ class EmotionDao {
     required String triggerEvent,
     required String thought,
     required String type,
+    Database? database,
   }) async {
-    final db = await AppDatabase.instance();
+    final db = database ?? await AppDatabase.instance();
     final tagsStr = emojiTags.join(',');
     final nowStr = _nowString();
     final uid = _uid();

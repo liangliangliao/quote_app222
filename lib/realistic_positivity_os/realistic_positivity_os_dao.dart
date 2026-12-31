@@ -12,11 +12,14 @@ import 'realistic_positivity_os_prompt_config.dart';
 /// 仅创建 realistic_positivity_os_* 表和 realistic_positivity_os_* KV，
 /// 不复用、不改造、不融合其他既有模块的数据结构。
 class RealisticPositivityOsDao {
+  RealisticPositivityOsDao({Database? database}) : _database = database;
+  final Database? _database;
+
   static const String profileKey = 'realistic_positivity_os_profile_v1';
   final KeyValueDao _kv = KeyValueDao();
 
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db: db);
     return db;
   }

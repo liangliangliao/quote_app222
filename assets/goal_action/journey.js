@@ -91,19 +91,11 @@ async function loadPrevious(kind){
  }catch(e){if(ver===sheetVersion)show('暂时读不到目标',hint(esc(e.message))+link('重试','importGoals'))}
 }
 function pickPrevious(i){sourceImport(i)}
-async function originalPage(id){
+async function actionForecast(){
  const g=goal(),token=stampScope(g),ver=sheetVersion
- const forecast=id===0
- const r=inventory[(forecast?46:id)-1]
- const ok=await invoke(forecast?'forecast':'module',forecast?
-  {action:g.act.name,notes:[g.act.first,g.act.proof,g.policy?.rule,vTemp(g.act)].filter(Boolean).join('\n')}:
-  {id,name:r.name,origin:g.origin||''})
- if(!ok||sheetVersion!==ver||!sameStage(goal(),token)||goal().act.id!==token.act)return
- if(!r.to||!allowedToAct(g))return
- if(forecast)return startPractice(34,{x:g.act.first||g.act.name,y:ok,test:g.act.proof,source:'prediction'})
- show('回到「'+short(g.act.name,20)+'」',hint(esc(forecast?'查看判断中的关键条件，选择一个准备验证的改变。':r.out),'可以带回的内容')+
-  field('carry','我决定采用的内容','','可用自己的话写，也可以完全跳过','area')+
-  '<p class="muted">原模块的私人记录不会自动复制，打开页面不计为已完成。</p>', '预览对当前行动的影响','carry:'+(forecast?34:id),'不采用')
+ const ok=await invoke('forecast',{action:g.act.name,notes:[g.act.first,g.act.proof,g.policy?.rule,vTemp(g.act)].filter(Boolean).join('\n')})
+ if(!ok||sheetVersion!==ver||!sameStage(goal(),token)||goal().act.id!==token.act||!allowedToAct(g))return
+ startPractice(34,{x:g.act.first||g.act.name,y:ok,test:g.act.proof,source:'prediction'})
 }
 let bookRows=[]
 async function loadBook(kind){
@@ -281,14 +273,7 @@ function serviceRoute(cmd,k){
  case 'importGoals':sourceMenu();break
  case 'loadSource':loadPrevious(k);break
  case 'sourceGoal':pickPrevious(+k);break
- case 'original':originalPage(+k).catch(handleError);break
- case 'forecast':originalPage(0).catch(handleError);break
- case 'carry':{
-   const value=v('carry')
-   if(!value)return fail('请写一句准备采用的内容，或者选择不采用。')
-   startPractice(+k,{x:g.act.first||g.act.name,y:value,rule:[1,11,12,51].includes(+k)?value:undefined,test:g.act.proof})
-   break
- }
+ case 'forecast':actionForecast().catch(handleError);break
  case 'lookup':case 'book':loadBook('knowledge');break
  case 'memory':loadBook('memory');break
  case 'read':readSource(+k);break

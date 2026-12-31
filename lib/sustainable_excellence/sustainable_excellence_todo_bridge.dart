@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:sqflite/sqflite.dart';
+
 import '../external_data/todo_dao.dart';
 import '../external_data/todo_models.dart';
 import 'sustainable_excellence_dao.dart';
@@ -163,9 +165,7 @@ class SustainableExcellenceTodoBridge {
     return taskId;
   }
 
-  Future<String> writeExperimentTodo(SustainableExcellenceCase item, SustainableActionExperiment exp) async {
-    final list = item.sourceListId.trim().isNotEmpty ? (await _todoDao.getList(item.sourceListId.trim())) ?? await _defaultList() : await _defaultList();
-    final body = '''
+  String _experimentBody(SustainableExcellenceCase item, SustainableActionExperiment exp) => '''
 来自「可持续卓越实验室」
 父目标：${item.userGoal}
 实验：${exp.title}
@@ -179,6 +179,34 @@ class SustainableExcellenceTodoBridge {
 
 核心提醒：这不是证明我行不行的考试，只是一次获得反馈的实验。
 ''';
+
+  /// The work order cannot silently use a shared list as the destination.
+  Future<String> writeGoalExperiment(Database db, SustainableExcellenceCase item,
+      SustainableActionExperiment exp) async {
+    await _todoDao.ensureTables(db);
+    return db.transaction((tx) => _seDao.addGoalExperiment(tx, item, () async {
+      const name = '知行行动实验';
+      final lists = await tx.query('ms_todo_lists', columns: ['list_id'],
+          where: 'display_name = ? AND is_shared = 0 AND is_owner = 1 AND local_deleted = 0',
+          whereArgs: [name], limit: 1);
+      final listId = lists.isEmpty
+          ? await _todoDao.createLocalList(name, executor: tx)
+          : lists.first['list_id'] as String;
+      final taskId = await _todoDao.createLocalTask(executor: tx, listId: listId,
+          title: exp.title, bodyText: _experimentBody(item, exp), status: 'notStarted',
+          importance: 'normal', categoriesJson: jsonEncode(['可持续卓越', '行动实验', exp.type]),
+          isMyDay: true);
+      for (final step in exp.steps) {
+        await _todoDao.upsertLocalChecklistItem(
+            executor: tx, listId: listId, taskId: taskId, title: step);
+      }
+      return (taskId: taskId, listId: listId);
+    }));
+  }
+
+  Future<String> writeExperimentTodo(SustainableExcellenceCase item, SustainableActionExperiment exp) async {
+    final list = item.sourceListId.trim().isNotEmpty ? (await _todoDao.getList(item.sourceListId.trim())) ?? await _defaultList() : await _defaultList();
+    final body = _experimentBody(item, exp);
     final taskId = await _todoDao.createLocalTask(
       listId: list.listId,
       title: exp.title,

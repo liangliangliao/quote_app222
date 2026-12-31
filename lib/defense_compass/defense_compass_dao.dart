@@ -10,11 +10,14 @@ import 'defense_compass_models.dart';
 ///
 /// 仅创建 defense_compass_* 表与 defense_compass_* KV，避免与其他已有模块融合。
 class DefenseCompassDao {
+  DefenseCompassDao({Database? database}) : _database = database;
+  final Database? _database;
+
   static const String profileKey = 'defense_compass_profile_v1';
   final KeyValueDao _kv = KeyValueDao();
 
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db: db);
     return db;
   }
@@ -100,7 +103,7 @@ class DefenseCompassDao {
     await _kv.setString(profileKey, next.encode());
   }
 
-  Future<int> insertSession(DefenseCompassSession session) async {
+  Future<int> insertSession(DefenseCompassSession session, {bool createActions = true}) async {
     final database = await _db;
     final now = DateTime.now().millisecondsSinceEpoch;
     final row = session.copyWith(
@@ -109,7 +112,7 @@ class DefenseCompassDao {
     );
     final id = await database.insert('defense_compass_sessions', row.toDb(), conflictAlgorithm: ConflictAlgorithm.replace);
     final action = row.microAction.trim();
-    if (action.isNotEmpty && row.riskLevel != 'crisis' && row.riskLevel != 'high') {
+    if (createActions && action.isNotEmpty && row.riskLevel != 'crisis' && row.riskLevel != 'high') {
       await insertAction(DefenseCompassAction(
         sessionId: id,
         createdAtMs: now,

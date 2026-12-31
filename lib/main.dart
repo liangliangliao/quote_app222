@@ -262,15 +262,6 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> {
   int _idx = 0;
-  final _journeyDiscoveryKey = GlobalKey();
-
-  Future<void> _openJourneyModule(int id, String name) async {
-    if (id > 41) {
-      return DiscoverPage.openForJourney(_journeyDiscoveryKey, name);
-    }
-    final entry = _drawerEntries().firstWhere((item) => item.title == name);
-    await Navigator.of(context).push(MaterialPageRoute(builder: entry.pageBuilder));
-  }
   bool _historyGraphActive = false;
   final _settingsKey = GlobalKey<SettingsPageState>();
   int _drawerStyleSeed = DateTime.now().microsecondsSinceEpoch;
@@ -963,12 +954,12 @@ class _RootShellState extends State<RootShell> {
     final pages = [
       const HomePage(),
       HistoryPage(onGraphChanged: (value) {if (mounted && value != _historyGraphActive) setState(() => _historyGraphActive = value);}),
-      DiscoverPage(key: _journeyDiscoveryKey),
+      const DiscoverPage(),
       TasksPage(active: _idx == 3, openEditor: (task) async {
         await _settingsKey.currentState?.openTaskEditor(task);
       }),
       SettingsPage(key: _settingsKey),
-      GoalActionPage(active: _idx == 5, openModule: _openJourneyModule),
+      GoalActionPage(active: _idx == 5),
     ];
     final baseEntries = _drawerEntries();
     final randomizedEntries = _drawerEntriesInRandomOrder(baseEntries, _drawerStyleSeed);

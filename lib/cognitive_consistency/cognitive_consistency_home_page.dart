@@ -14,6 +14,12 @@ import 'cognitive_consistency_models.dart';
 import 'cognitive_consistency_prompt_config.dart';
 import 'cognitive_consistency_sourcebook_case_list_page.dart';
 
+/// Expose the same method catalogue to native task callers.
+List<Map<String, dynamic>> get cognitiveResolutionMethods =>
+    _CognitiveConsistencyHomePageState._dissonanceResolutionMethods
+        .map((item) => Map<String, dynamic>.unmodifiable(item))
+        .toList(growable: false);
+
 class CognitiveConsistencyHomePage extends StatefulWidget {
   const CognitiveConsistencyHomePage({
     super.key,

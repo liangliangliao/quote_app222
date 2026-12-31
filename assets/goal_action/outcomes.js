@@ -52,6 +52,7 @@ function actionDesk(g){
     <div class="deskActions">${btn('核对依据 '+n+'/'+total,'flow:evidence','min','shield')}
     ${g.status==='active'||missed?btn(slot?'核对安排':'倒排时间','flow:slot','min','clock'):''}
     ${help}</div>
+    ${typeof workDesk==='function'?workDesk(g):''}
     ${field||source?`<div class="deskLinks">${source}${field}</div>`:''}
     </section>`
 }
@@ -266,7 +267,7 @@ function flowDispatch(k){
   if(isClosed(g)||g.status==='paused')return notify('请先恢复当前目标。')
   switch(cmd){
     case 'settings':return deskPreferences(g)
-    case 'ledger':return show('协作记录',actualLinks(g))
+    case 'ledger':return show('协作记录',(typeof workReady==='function'&&workReady(g)?link('本次行动的回传记录','workHistory'):'')+actualLinks(g))
     case 'mode':return modePage(g)
     case 'modeSave':return applyMode(g)
     case 'object':return selectObject(g)

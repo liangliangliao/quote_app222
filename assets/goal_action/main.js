@@ -60,6 +60,7 @@ function draw(){
  $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
  app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?home(g)+launchers(g)+extraSupport(g):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
  $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="index">${icon('layers',16)}原有 63 个入口的去向</button>`
+ if(typeof workRestore==='function'&&tab==='today')workRestore(g)
  persistence();if(tab==='tools'&&subtab==='index')filterList()
 }
 function home(g){
@@ -88,7 +89,7 @@ function road(g,brief=false){
 function myGoals(){return `<div class="grid goals">${db.goals.map(g=>`<section class="panel ${g.id===db.id?'activeCard':''}"><div class="line"><div class="row wrap">${small(label(g),g.status==='done'?'green':g.status==='blocked'?'gold':'')}${g.demo?small('示例','gray'):''}${g.id===db.id?small('当前目标','gray'):''}</div><button class="ico" data-go="manage:${g.id}" aria-label="管理目标">${icon('settings',20)}</button></div><h2>${esc(g.title)}</h2><p class="muted">${esc(g.standard)}</p><div class="line gap"><span class="sm">${esc(g.route)}</span><span class="progress">${counts(g)} / ${g.steps.length} 阶段</span></div>${progress(g)}<div class="ctas">${btn(isClosed(g)?'查看历程':'回到行动','pick:'+g.id,'primary') }${btn('完整计划','open:'+g.id)}${btn('编辑目标','modify:'+g.id,'text')}</div></section>`).join('')}</div>`}
 function historyPage(g){
  let events=g.events,attempts=events.filter(e=>e.result),s=g.status
- return `<div class="columns"><section class="panel"><div class="line panelTop"><h2>行动历程</h2>${btn('写复盘','review','soft min','pen')}</div><div class="slim">${events.map(e=>`<article class="record"><div class="line">${small(e.kind,e.kind.includes('受阻')?'gold':e.result?'green':'')}<small>${stamp(e.at)}</small></div><h3 class="slim">${esc(e.what)}</h3>${e.note?`<p>${esc(e.note)}</p>`:''}<div class="line slim"><small>计划 v${e.rev} · ${esc(e.stage||'目标')}</small>${e.result?link('复盘这一次','review:'+e.id):''}</div>${talControls(g,e)}</article>`).join('')||'<p>还没有记录，可以先从一件小事开始。</p>'}</div></section>
+ return `<div class="columns"><section class="panel"><div class="line panelTop"><h2>行动历程</h2>${btn('写复盘','review','soft min','pen')}</div><div class="slim">${events.map(e=>`<article class="record"><div class="line">${small(e.kind,e.kind.includes('受阻')?'gold':e.result?'green':'')}<small>${stamp(e.at)}</small></div><h3 class="slim">${esc(e.what)}</h3>${e.note?`<p>${esc(e.note)}</p>`:''}<div class="line slim"><small>计划 v${e.rev} · ${esc(e.stage||'目标')}</small>${e.result?link('复盘这一次','review:'+e.id):''}</div>${e.transfer&&typeof workGet==='function'&&workReady(g)&&workGet(e.transfer.id)?link('查看与转交','workView:'+e.transfer.id):''}${talControls(g,e)}</article>`).join('')||'<p>还没有记录，可以先从一件小事开始。</p>'}</div></section>
  <div>${!isClosed(g)?g.events.filter(e=>e.learning&&!e.savedLesson).slice(0,2).map(e=>`<div class="panel"><p>${esc(e.learning.evidence)}</p>${offerExperience(e)}</div>`).join(''):''}${summaryHelp(g)}<section class="panel"><h2>现实进展</h2><div class="stats">${[[attempts.filter(e=>e.did).length,'实际尝试'],[counts(g),'达成阶段'],[g.experiments.length,'改变实验']].map(([n,t])=>`<div class="stat"><b>${n}</b><small>${t}</small></div>`).join('')}</div><p class="muted">按本人记录的实际尝试统计。点击开始和未启动的记录不计入。</p><div class="ctas">${btn('回到行动','tab:today','soft') }${btn('导出历程','export')}</div></section><section class="panel"><h2>我的改变实验</h2>${g.experiments.map(e=>`<div class="quest"><h3>${esc(e.change)}</h3><p class="muted slim">${esc(e.test)}</p>${e.feedback?`<p class="slim">实际效果 · ${esc(e.feedback)}</p>`:btn('记录效果','effect:'+e.id,'soft min slim')}</div>`).join('')||'<p class="muted slim">复盘时选择一件想改变的事。下次做完，再来看看它是否有用。</p>'}</section></div></div>`
 }
 
@@ -101,14 +102,14 @@ function tools(g){
  return `<div class="tools"><div class="tiles">${[['map','主线与分支'],['index','63 个入口'],['kb','知识参考'],['all','更多练习']].map(([k,n])=>chip(n,'list:'+k,subtab===k)).join('')}</div><div class="gap"></div>`+
  (subtab==='map'?mapPage(g):subtab==='all'?`<div class="grid">${utility.map(t=>item(...t,'tile',' ')).join('')}</div><p class="muted gap">所有工具都关联当前目标。选择哪些方法、是否改变计划，由你决定。</p>`:
  subtab==='kb'?`<section class="panel"><div class="line wrap"><h2>可选的知识参考</h2>${btn(db.use?'关闭参考':'开启参考','toggle','min')}</div><p class="muted slim">以下为方法转述，不是原文。只在你主动选择时带入目标。</p></section><div class="grid gap">${db.use?methods.map((m,i)=>item(m[0],m[1]+' · '+m[2],'method:'+i,'log','orange','tile')).join(''):hint('知识参考已关闭。你仍然可以手动创建目标、记录行动和复盘。')}</div>`:
- `<section class="panel"><h2>原来的功能现在用在哪里？</h2><p class="muted slim">每个入口列出适用条件。选择一项具体操作，查看对当前行动的影响。原生读写需本人选择。7 项独立使用，3 项预留。</p>
+ `<section class="panel"><h2>原来的功能现在用在哪里？</h2><p class="muted slim">每个入口列出适用条件。选择一项具体操作，查看对当前行动的影响。原生读写需本人选择。点选专项时会带入当前行动，确认后可以把结果交给下一项。</p>
  <div class="gap"><input class="inp" type="search" aria-label="搜索旧模块" id="search" placeholder="搜索模块，如「意志」「复盘」" value="${esc(terms)}"></div>
  <div class="tiles slim">${['全部','左侧菜单','发现之旅'].map((t,i)=>chip(t+' '+[63,41,22][i],'source:'+i,which===t)).join('')}</div><div id="matches" class="gap"></div></section>`)+'</div>'
 }
 function filterList(){
  let html=modules.map(([n,src,cmd,num],i)=>{
  let r=inventory[i],target=r.type+' · '+short(r.when,32)
- if((which!=='全部'&&src!==which)||!(n+target+r.name+r.out+r.skip).toLowerCase().includes(terms.toLowerCase()))return ''
+ if((which!=='全部'&&src!==which)||!(n+target+r.name+r.out+r.skip+(typeof workTitles==='undefined'?'':workTitles[i+1])).toLowerCase().includes(terms.toLowerCase()))return ''
  return item(n,src+' '+num+'　·　'+target,'module:'+i,'layers',src==='左侧菜单'?'':'sea')}).join('')
  $('#matches').innerHTML=html||'<p class="muted">没有匹配的入口，试试更短的关键词。</p>'
 }
@@ -453,6 +454,7 @@ document.addEventListener('change',e=>{if(e.target.id==='conditionState'){
 }})
 function route(str){
  let [cmd,k]=str.split(':'),g=goal(),a=g.act
+ if(typeof workDispatch==='function'&&workDispatch(cmd,k))return
  if(cmd==='flow')return flowDispatch(k)
  if(v2Blocked(g)&&['start','live','clock','editAct','guide','retry','mark','nextAct','forstage','changePlan','saveAction','plan','applyEx','practice','forecast','ask','block','result','record'].includes(cmd))return route('flow:slot')
  if(sourceDispatch(cmd,k)||fieldDispatch(cmd,k)||pathDispatch(cmd,k))return

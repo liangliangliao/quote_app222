@@ -53,7 +53,7 @@ function fieldPanel(ctx,r,notice=''){
  const plan=[],actions=[]
  const cue=r.cue&&r.response?'如果'+r.cue+'，就'+r.response:''
  if(r.card)actions.push(item('WOOP 卡片 #'+r.card,r.cardActive?'查看这一次的预案，记录执行或复盘后带回结果':'查看原卡及记录','fieldV2:card','log'))
- if(r.plan)actions.push(item('行动心理计划 #'+r.plan,r.completed?'原页已标记完成。需另行核对现实结果。':'在原页的执行意图库找到本次行动，复盘后返回','fieldV2:mind','target'))
+ if(r.plan)actions.push(item('行动心理计划 #'+r.plan,r.completed?'原页已标记完成。需另行核对现实结果。':'核对当前计划，选取已有复盘带回','fieldV2:mind','target'))
  if(r.publish&&!v2Blocked(g)&&!unmet(g)){
   if(available('card')&&cue)plan.push(fieldCheck('card','生成 WOOP 行动卡','带入目标、动作、完成依据，以及这条预案。'))
   if(available('plan')&&(r.trigger||cue))plan.push(fieldCheck('plan','生成行动心理计划','带入动作、时间或线索、最小动作、完成依据与已设预案。'))
@@ -97,11 +97,7 @@ async function fieldRequest(ctx,data){
  }
 }
 async function fieldMind(ctx){
- const ver=busyPage('行动心理')
- try{
-  await invoke('module',{id:9,name:inventory[8].name})
-  if(ver===sheetVersion&&fieldCurrent(ctx))return fieldRequest(ctx,{op:'inspect'})
- }catch(e){if(ver===sheetVersion)fail('无法打开行动心理。请稍后重试。')}
+ if(fieldCurrent(ctx))return doWork('9.work')
 }
 function fieldDispatch(cmd,k){
  if(cmd!=='fieldV2')return false
