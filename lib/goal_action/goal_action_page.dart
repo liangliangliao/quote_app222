@@ -219,13 +219,26 @@ class _GoalActionPageState extends State<GoalActionPage>
           result = true;
         case 'ai':
           final prompt = m['question'] as String;
+          final problem = m['problem'] == true;
+          var judgeCapabilities = false;
           final allowed = await showDialog<bool>(
               context: context,
-              builder: (c) => AlertDialog(
+              builder: (c) => StatefulBuilder(
+                builder: (c,setDialogState) => AlertDialog(
                       title: const Text('发送给当前配置的 AI？'),
                       content: SingleChildScrollView(
-                          child:
-                              Text('只发送下列内容和求解指令。请检查是否有不想分享的信息。\n\n$prompt')),
+                        child: Column(mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children:[
+                            Text('只发送下列内容、求解指令${problem ? "" : "和App静态操作目录"}。请检查是否有不想分享的信息。\n\n$prompt'),
+                            if(!problem)
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                value: judgeCapabilities,
+                                title: const Text('可选：使用已有 JEV 配置复核适用性'),
+                                subtitle: const Text('仅在已配置时把本次问题和候选能力摘要发送给JEV；不是成功概率或自动执行授权。'),
+                                onChanged:(v)=>setDialogState(()=>judgeCapabilities=v==true)),
+                          ])),
                       actions: [
                         TextButton(
                             onPressed: () => Navigator.pop(c, false),
@@ -233,9 +246,10 @@ class _GoalActionPageState extends State<GoalActionPage>
                         FilledButton(
                             onPressed: () => Navigator.pop(c, true),
                             child: const Text('确认发送'))
-                      ]));
+                      ])));
           if (allowed == true) {
-            result = await services.advise(prompt, m['problem'] == true);
+            result = await services.advise(prompt, problem,
+                judgeCapabilities: judgeCapabilities && !problem);
           }
         case 'mirror':
           result = await mirrorChoice(context);

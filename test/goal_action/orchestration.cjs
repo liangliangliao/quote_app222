@@ -121,3 +121,28 @@ for(const op of exact){
 }
 console.log('PASS exact dispatch for all 81 existing specialist routes (native writes not simulated)')
 `,env)
+
+const aiCalls=[], aiFields={}, aiStub={addEventListener(){},querySelector(){return {focus(){}}},style:{},showModal(){},close(){},scrollIntoView(){}}
+const aiEnv={document:{querySelector:s=>aiFields[s]||aiStub,addEventListener(){}},calls:aiCalls,fields:aiFields,stub:aiStub,assert,console,GoalHost:{postMessage(m){aiCalls.push(JSON.parse(m))}},setInterval(){},setTimeout(){},clearTimeout(){}}
+vm.runInNewContext(source+`
+const g=seed();g.demo=false;g.status='active';g.act.date=day(2);g.act.fixed=false;g.act.need='';g.act.checked=true
+db.goals=[g];db.id=g.id;db.use=true
+const row={operationId:'36.2',alternativeId:'26.3',phase:'current',problem:'不会写用例',condition:'缺少操作技能',reason:'拆解实际动作',difference:'不同于情境练习',next:'写出第一个测试动作'}
+const valid=aiOperationChoices([row,{...row,operationId:'999.1'},row,{...row,operationId:'49.2',alternativeId:'999.1'}, {...row,operationId:'49.2',alternativeId:'',phase:'possible'}])
+assert.deepEqual(Array.from(valid,x=>x.operationId),['36.2','49.2'])
+suggestion={mode:'current',operationScope:aiOperationScope(g),recommendations:valid}
+assert.match(aiCapabilitySection('current',valid,{status:'JEV',answers:{'cap_36.2':{score:.75,confidence:.6}}}),/JEV适用性复核 75/)
+const n=calls.length
+chooseAICapability('49.2') // hypothetical future cannot be opened as present by model
+assert.equal(calls.length,n)
+g.act.first='changed';chooseAICapability('36.2');assert.equal(calls.length,n)
+suggestion.operationScope=aiOperationScope(g)
+g.hold={act:g.act.id,key:'capacity'}
+suggestion.operationScope=aiOperationScope(g)
+chooseAICapability('36.2');assert.equal(calls.length,n)
+delete g.hold;suggestion.operationScope=aiOperationScope(g)
+chooseAICapability('36.2')
+assert.equal(calls.at(-1).cmd,'work')
+assert.equal(calls.at(-1).operation,'36.2')
+console.log('PASS AI catalogue validation, conditional predictions, JEV score display, stale/blocked guards and user-selected exact native operation')
+`,aiEnv)

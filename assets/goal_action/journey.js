@@ -132,14 +132,66 @@ function trySource(k){
 
 // No state write on AI response. Only an explicit selection reaches draftPlan.
 let suggestion=null
+const aiOperationScope=g=>JSON.stringify([g.id,g.rev,g.act.id,g.act.name,g.act.first,g.act.need,g.act.checked,g.act.proof,g.act.started,g.status,stateOf(g),fulfillment(g).objectId,g.events[0]?.id])
+function aiOperationChoices(rows){
+ const seen=new Set()
+ return (Array.isArray(rows)?rows:[]).filter(r=>{
+  const o=goalPathways.describe(r?.operationId)
+  if(!o||seen.has(r.operationId)||!['current','possible'].includes(r.phase))return false
+  if(r.alternativeId&&(!goalPathways.describe(r.alternativeId)||r.alternativeId===r.operationId))return false
+  if(!['problem','condition','reason','difference','next'].every(k=>typeof r[k]==='string'&&r[k].trim()))return false
+  seen.add(r.operationId);return true
+ }).slice(0,5)
+}
+function aiCapabilitySection(mode,choices,jev){
+ if(mode==='one')return ''
+ const g=goal(),live=mode==='current'&&suggestion?.operationScope===aiOperationScope(g)
+ const current=choices.filter(x=>x.phase==='current'),possible=choices.filter(x=>x.phase==='possible')
+ const render=(r)=>{
+  const id=r.operationId,o=goalPathways.describe(id),alt=goalPathways.describe(r.alternativeId)
+  const score=jev?.status==='JEV'?jev.answers?.['cap_'+id]:null
+  const good=live&&r.phase==='current'&&goalPathways.recommendationAllowed(g,id)
+  const alternate=live&&r.phase==='current'&&alt&&goalPathways.recommendationAllowed(g,r.alternativeId)
+  const nextLabel=goalPathways.relation(id)?.targetTitle
+  return '<section class="panel gap">'+small(r.phase==='possible'?'条件性预测':'当前候选','sea')+
+   '<h3>'+esc(o.name+' · '+o.title)+'</h3><p>'+esc(r.problem)+'</p>'+
+   '<p><strong>为什么选它：</strong>'+esc(r.reason)+'</p>'+
+   '<p><strong>适用条件：</strong>'+esc(r.condition)+'</p>'+
+   '<p><strong>与相似功能的差异：</strong>'+esc(r.difference)+'</p>'+
+   (alt?hint(esc(alt.name+' · '+alt.title),'另一种具体选择'):'')+
+   '<p>下一步 · '+esc(r.next)+'</p>'+
+   (nextLabel?'<p class="muted">目录中的接续候选 · '+esc(nextLabel)+'（以真实反馈判断）</p>':'')+
+   (score&&typeof score.score==='number'&&Number.isFinite(score.score)?'<p class="muted">JEV适用性复核 '+Math.round(score.score*100)+'/100；不是行动成功概率。'+(typeof score.confidence==='number'?' 模型信心 '+Math.round(score.confidence*100)+'/100。':'')+'</p>':'')+
+   (good?btn('使用这项已有功能','pickCapability:'+id,'soft'): '<p class="muted">仅作参考；当前状态或所列条件未确认时不自动调用。</p>')+
+   (alternate?btn('改用另一项已有功能','pickCapability:'+r.alternativeId,'soft'):'')+'</section>'
+ }
+ return '<h2 class="gap">AI · 现有能力决策与预测</h2>'+
+  '<p class="muted">这些候选是基于目录和本次事实的模型判断，不是已发生的困难，也不代表有保证的结果。</p>'+
+  (jev&&jev.status!=='JEV'?'<p class="muted">JEV复核没有可用结果，以下仅为LLM建议。</p>':'')+
+  (choices.length?'': '<p class="muted">AI未返回有效的目录操作，可继续采用下方路线或已有专项。</p>')+
+  current.map(render).join('')+(possible.length?'<h3>后续可能遇到的问题</h3>'+possible.map(render).join(''):'')
+}
+function chooseAICapability(id){
+ const g=goal()
+ if(!suggestion||suggestion.mode!=='current'||suggestion.operationScope!==aiOperationScope(g))
+   return notify('当前行动或事实已变化，请重新分析')
+ const offered=suggestion.recommendations?.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id))
+ if(!offered||!goalPathways.recommendationAllowed(g,id))return notify('这项功能当前不可用，先核对条件')
+ pathDispatch('pathV2',id)
+}
 function askOptions(mode='current',draft){
  const g=goal(),a=g.act,newGoal=mode==='new',one=mode==='one'
  const prompt=draft??(one?'':[
  '目标 · '+(newGoal?pending.title:g.title),'达成标准 · '+(newGoal?pending.standard:g.standard),
  '本人意愿与限制 · '+((newGoal?pending.why:g.why)||'未填'),
  '优先条件 · '+((newGoal?pending:g).policy?.rule||'未指定'),
- ...(newGoal?[]:['行动 · '+a.name,'当前情况 · '+focusData(g).name,
-  '必要前提 · '+(a.need||'尚未指定'),'最近事实 · '+(lastFact(g)?.observed||'暂无')])
+ ...(newGoal?[]:['计划阶段 · '+(g.steps[g.at]?.name||'未指定'),
+  '已有阶段 · '+g.steps.map(step=>step.name).join(' / ').slice(0,400),
+  '行动 · '+a.name,'第一步 · '+(a.first||'未指定'),'现实完成依据 · '+(a.proof||'未指定'),
+  '当前情况 · '+focusData(g).name,
+  '必要前提 · '+(a.need||'尚未指定')+(a.need?'（'+(a.checked?'已核对':'待核对')+'）':''),
+  '当前时间安排 · '+(a.date||'未定')+' '+(a.time||''),
+  '最近事实 · '+(lastFact(g)?.observed||'暂无')])
  ].join('\n'))
  show(one?'解决眼前的问题':'请 AI 帮我想办法',
   field('question',one?'哪件事需要解决？':'检查下面的内容，删掉不想发送的信息',prompt,one?'例如，瓶盖拧不开，怎样安全打开？':'补充具体困难','area','style="min-height:155px"')+
@@ -154,16 +206,18 @@ async function generate(mode){
  const g=goal(),token=stampScope(g)
  show('正在整理可选方案',hint(esc(question))+'<p class="muted">返回后，迟到的回答不会改动你的计划。</p>'+btn('返回编辑','cancelRequest','soft'))
  const ver=sheetVersion
- suggestion={mode,question,token}
+ suggestion={mode,question,token,operationScope:aiOperationScope(g)}
  try{
   const result=await invoke('ai',{question,problem:mode==='one'})
-  if(ver!==sheetVersion||!sameStage(goal(),token)||goal().act.id!==token.act)return
+  if(ver!==sheetVersion||!sameStage(goal(),token)||goal().act.id!==token.act||suggestion.operationScope!==aiOperationScope(goal()))return
   if(!result)return askOptions(mode,question)
   suggestion.routes=result.routes.map(r=>({
     name:String(r.name),why:String(r.why),cost:String(r.cost),items:r.items.slice(0,30),
     first:String(r.first),hint:String(r.hint||''),proof:String(r.proof),need:String(r.need||'')
   }))
   suggestion.analysis=result.analysis
+  suggestion.recommendations=aiOperationChoices(result.recommendations)
+  suggestion.jev=result.jev
   optionsPage()
  }catch(e){
   if(sheetVersion===ver){askOptions(mode,question);fail(e.message)}
@@ -172,7 +226,7 @@ async function generate(mode){
 function optionsPage(){
  const {question,mode,analysis,routes}=suggestion
  show(mode==='one'?'可以怎样验证':'比较可选路线',
-  hint(esc(analysis||question),'先核对前提')+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
+  hint(esc(analysis||question),'先核对前提')+aiCapabilitySection(mode,suggestion.recommendations||[],suggestion.jev)+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
    <p>${esc(r.why)}</p><p class="muted">代价与边界 · ${esc(r.cost)}</p>${r.need?hint(esc(r.need),'先确认'):''}
    <ol>${r.items.map(x=>'<li>'+esc(x)+'</li>').join('')}</ol>
    <p>先做 · ${esc(r.first)}</p><p>验证 · ${esc(r.proof)}</p>
@@ -286,6 +340,7 @@ function serviceRoute(cmd,k){
  case 'cancelRequest':askOptions(suggestion.mode,suggestion.question);break
  case 'generate':generate(k);break
  case 'pickAI':chooseAI(+k);break
+ case 'pickCapability':chooseAICapability(k);break
  case 'manualProblem':problemForm(v('question'));break
  case 'saveProblem':saveProblem();break
  case 'problemHistory':{

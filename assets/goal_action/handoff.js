@@ -119,7 +119,7 @@ function workDesk(g){
  if(!workReady(g))return ''
  const flow=workStage(g),list=workEvents(g),latest=list[0]
  const choices=flow.ops
- return `<div class="workDesk"><div class="line wrap"><strong>这一步可以用</strong>${link('全部专项','workMenu','search')}</div>
+ return `<div class="workDesk"><div class="line wrap"><strong>这一步可以用</strong>${link('AI比较可用功能','ask','bulb')}${link('全部专项','workMenu','search')}</div>
    ${choices.length?'<div class="workChips">'+choices.map(key=>workCapability(key)).join('')+'</div>':
    '<p class="muted slim">按当前行动继续处理，无须额外开启练习或重复建任务。</p>'}
    ${latest?`<div class="workRecent">${item(latest.transfer.title,short(latest.transfer.text,59),'workView:'+latest.transfer.id,'log','sea')}

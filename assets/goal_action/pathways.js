@@ -623,7 +623,19 @@ const goalPathways=(()=>{
   if(['change','predict','skill','probe','ask','talk','say','recover','rest','ground'].includes(receiver.mode)&&state==='ready')return null
   return r
  }
- return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o)),relation,continueApplied,describe:key=>lookup.get(key)||null,operations:()=>opList.map(o=>({...o}))}
+ function recommendationAllowed(g,key){
+  const o=lookup.get(key)
+  if(!o||!workReady(g)||o.ref&&!db.use||blocked(g,o))return false
+  const state=stateOf(g)
+  if(['paused','done','ended','wait','pending','verify','declined','reject'].includes(state))return false
+  const gate=guard(g)
+  if(!gate)return true
+  // A guarded action can only suggest an already allowed exact specialist,
+  // never bypass the workflow's real state or required prerequisite.
+  if(!workExact(o))return false
+  return workStage(g).ops.some(k=>k===workOpKey(o)||k===o.id+'.work')
+ }
+ return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o)),relation,continueApplied,recommendationAllowed,describe:key=>lookup.get(key)||null,operations:()=>opList.map(o=>({...o}))}
 })()
 function pathDispatch(cmd,key){return goalPathways.dispatch(cmd,key)}
 function pathTools(g){return goalPathways.entry(g)}
