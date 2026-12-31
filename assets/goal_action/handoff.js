@@ -42,7 +42,7 @@ const workOperationLabel=(key)=>({
  '16.work':'认知一致性 · 分析承诺差距','18.work':'真实自我 · 识别回避链',
  '33.work':'信念工坊 · 设计微实验','40.work':'自我证据 · 选取行为依据',
  '43.work':'当下心情 · 记录本次状态','60.1':'语音闹钟 · 核对关键时刻'
-})[key]||workTitles[Number(key.split('.')[0])]
+})[key]||goalPathways.describe(key)?.title||workTitles[Number(key.split('.')[0])]
 const workCapability=(key,source)=>btn(esc(workOperationLabel(key)),'handoff:'+key+(source?'@'+source:''),'soft min')
 // Primary action is always taken from the existing state machine. This layer
 // only chooses the specialist needed for the missing business output.
@@ -68,6 +68,26 @@ function workStage(g){
 // on whether it contains an observation, plan, condition or actual failure.
 // A chosen suggestion is applied through workEdit/workApply, not duplicated in
 // a second module; the existing receipt and state-machine guard remain authoritative.
+function workExactContinuation(g,r){
+ const relation=goalPathways.relation(r.operation)
+ if(!relation||relation.route!=='native')return null
+ const stage=workStage(g).key,mode=relation.mode
+ if(['wait','pending','paused','ended','done','verify','decision','capacity','declined','reject','prereq','window','uncertain'].includes(stage))return null
+ // A completed operation and a recorded fact are not interchangeable.
+ const applied=g.events.some(e=>e.appliedReceipt===r.id)
+ const modes=['review','observation','evidence','result','learn','gate']
+ if(r.kind==='fact'&&['attempted','partial','confirm','next'].includes(stage)&&modes.includes(mode)){
+  if(stage!=='attempted'&&relation.targetKey.startsWith('42.'))return null
+  return relation.command
+ }
+ if(r.kind==='review'&&['attempted','change'].includes(stage)&&['change','review','skill','first','alternatives'].includes(mode))return relation.command
+ if(applied&&['cue','plan','first'].includes(r.kind)&&stage==='ready'&&['cue','edit','first'].includes(mode))return relation.command
+ return null
+}
+function orderedReceiptOps(g,r,keys){
+ const next=workExactContinuation(g,r)
+ return [...new Set([next,...keys].filter(k=>k&&Number(k.split('.')[0])!==r.module))].slice(0,3)
+}
 function workReceiptOps(g,r){
  const stage=workStage(g),d=r.data||{}
  if(['paused','ended','done','wait','pending','verify'].includes(stage.key))return []
@@ -82,17 +102,17 @@ function workReceiptOps(g,r){
  if(r.kind==='fact'){
   const keys=stage.key==='attempted'?['42.2','46.7']:
     ['partial','confirm','next'].includes(stage.key)?['46.7','40.work']:[]
-  return keys.filter(k=>Number(k.split('.')[0])!==r.module)
+  return orderedReceiptOps(g,r,keys)
  }
  if(r.kind==='review'){
   const keys=['attempted','change'].includes(stage.key)?['35.1','48.6']:
     ['partial','confirm','next'].includes(stage.key)?['46.7']:[]
-  return keys.filter(k=>Number(k.split('.')[0])!==r.module)
+  return orderedReceiptOps(g,r,keys)
  }
  if(r.kind==='condition')return d.observed?[]:['37.tree','49.2']
- if(r.kind==='cue')return r.module===8?['9.2']:['8.work','9.2']
+ if(r.kind==='cue')return orderedReceiptOps(g,r,r.module===8?['9.2']:['8.work','9.2'])
  if(r.kind==='recovery')return stage.key==='capacity'?[]:['48.5']
- if(r.kind==='plan'||r.kind==='first'||r.next)return [] // adopt in the original action first
+ if(r.kind==='plan'||r.kind==='first'||r.next)return orderedReceiptOps(g,r,[]) // adopt in the original action first
  return stage.ops.filter(k=>Number(k.split('.')[0])!==r.module).slice(0,2)
 }
 function workDesk(g){
@@ -283,7 +303,7 @@ function workDispatch(cmd,k){
    if(a.first!==next){delete a.ifThen;if(!a.travel)a.cue=next}
    a.first=next
    if(r.kind==='cue'&&r.data?.when&&r.data?.response===next)a.ifThen={when:r.data.when,response:next,text:'如果'+r.data.when+'，就'+next}
-   const event=recordBridge(g,{act:a.id,ids:[r.module,9],label:r.title},[prior&&'原前提 · '+prior,need&&'待核实 · '+need,'原步骤 · '+old,'调整为 · '+next].filter(Boolean).join('\n'),e.id)
+   const event=recordBridge(g,{act:a.id,ids:[r.module,9],label:r.title,op:r.operation},[prior&&'原前提 · '+prior,need&&'待核实 · '+need,'原步骤 · '+old,'调整为 · '+next].filter(Boolean).join('\n'),e.id)
    event.appliedReceipt=r.id
    workDraft=null
    finish('已更新原行动','today')
