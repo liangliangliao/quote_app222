@@ -504,11 +504,19 @@ const goalPathways=(()=>{
   if(!g)return true
   if(cmd==='pathV2'){
    key=(key||'').replace(/^0(?=[1-9]\.)/,'')
+   const operation=lookup.get(key)
    if(/^m\d+$/.test(key))fromModule(g,+key.slice(1))
-   else if(lookup.get(key)?.mode==='host')open(g,lookup.get(key))
-   else if(workReady(g)&&lookup.has(key)&&workExact(lookup.get(key))&&(guard(g)||blocked(g,lookup.get(key))))show(lookup.get(key).title,contextBar(g)+workOpButton(g,lookup.get(key))+link('返回当前行动','tab:today'))
+   // Where an existing specialist port is available, enter it directly from
+   // the current plan instead of first recreating its practice in a second form.
+   // Preparation is read-only; the native page owns permission and submission.
+   else if(operation&&workReady(g)&&workExact(operation)&&
+       (operation.mode==='host'||!guard(g)&&!blocked(g,operation))){
+     doWork(workOpKey(operation)).catch(handleError)
+   }
+   else if(operation?.mode==='host')open(g,operation)
+   else if(operation&&workReady(g)&&workExact(operation)&&(guard(g)||blocked(g,operation)))show(operation.title,contextBar(g)+workOpButton(g,operation)+link('返回当前行动','tab:today'))
    else if(guard(g))hub(g)
-   else if(lookup.has(key))open(g,lookup.get(key))
+   else if(operation)open(g,operation)
    else if(Object.hasOwn(groups,key))options(g,key)
    else hub(g)
    return true
