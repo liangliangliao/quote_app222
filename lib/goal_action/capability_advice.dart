@@ -9,6 +9,18 @@ class CapabilityAdviceCatalog {
   final List<Document> modules;
   final Map<String, Document> operations;
 
+  // Named existing specialist outside the numbered catalogue. 37.1 is OneNote,
+  // not the problem tree; never relabel it to satisfy a recommendation.
+  static const Document problemTree = {
+    'id':'37.tree','module':'问题树','title':'核实必要前提',
+    'route':'native_specialist','when':'当前行动的必要外部前提未知、受阻或待验证',
+    'skip':'前提已满足或仅需要启动训练；等待中不可代替真实结果',
+    'output':'原问题树前提记录、核查动作、实际观察和状态；未确认不算满足',
+    'receiverOperation':'49.2'
+  };
+  Document? operationFor(String id) => id == '37.tree' ? problemTree : operations[id];
+
+
   static Future<CapabilityAdviceCatalog> load() async => parse(
       await rootBundle.loadString('assets/goal_action/pathways.js'),
       handoffSource: await rootBundle.loadString('assets/goal_action/handoff.js'),
@@ -101,12 +113,15 @@ class CapabilityAdviceCatalog {
     final families=<String,Document>{};
     for(final e in nodes.entries){
       final row=e.value as List;
-      final family=families.putIfAbsent(row[0] as String,()=>{'input':row[2],'output':row[3],'members':<String,List>{}});
-      (family['members'] as Map<String,List>)[e.key]=row[1] as List;
+      final family=families.putIfAbsent(row[0] as String,()=>{'input':row[2],'output':row[3],'members':<String,Document>{}});
+      final specific=(row[4] as String).split('本操作专属触发：').last;
+      (family['members'] as Map<String,Document>)[e.key]={
+        'similar':row[1],'specific':specific,'implementation':row[5]};
+
     }
     return '''全模块覆盖图（63入口，静态控件候选数不代表已核实操作）：
 ${jsonEncode(graph['modules'])}
-能力族网络：每项成员ID映射到相似操作ID；结合目录的具体功能、触发与输出比较，不等同于可互换的业务接口。
+能力族网络：每项成员有相似操作ID、专属触发与交付，以及实际实现边界。不要把代理流程说成已接入原生模块。
 ${jsonEncode(families)}''';
 
   }
@@ -117,7 +132,7 @@ ${jsonEncode(families)}''';
 比较时尤其保留这些同族能力的边界，而不是认为它们相互替代：
 1自主决定（自主/胜任/联结）与11第二念（冲突动机）、12MI（准备度）、51意志之镜（本人取舍）。
 8WOOP（触发-反应预案）、9行动心理（完整执行安排）、25意志实验室（启动训练）、48目标导师（缩步或换路）。
-37问题树（外部前提）与49未来军师（假设检验和策略）；真实资格、资源和机会不能被心理练习替代。
+实际原生专项另有 ${jsonEncode(problemTree)}，它不同于编号37.1的OneNote。问题树37.tree核查现实必要前提，未来军师49.2判断关键假设；真实资格、资源和机会不能被心理练习替代。
 2边界教练（责任与范围）、3边界练习（表达与演练）、39电影角色（模拟情境）。
 29压力恢复（负荷）、10ACT（接纳并选择价值行动）、59生理赋能（自选恢复）。
 33信念工坊（实验）、47信念导师（证据）、53照见（封存预测）、16认知一致性（承诺与行为之差）。
@@ -142,7 +157,7 @@ ${graphPrompt()}
     }
     for (final row in input.whereType<Document>()) {
       final id = value(row, 'operationId');
-      if (!operations.containsKey(id) || seen.contains(id)) continue;
+      if (operationFor(id)==null || seen.contains(id)) continue;
       final alternative = value(row, 'alternativeId');
       final phase = value(row, 'phase');
       final risk = value(row, 'problem');
@@ -153,7 +168,7 @@ ${graphPrompt()}
       if (!const {'current','possible'}.contains(phase) ||
           [risk,condition,reason,difference,next].any((x)=>x.isEmpty)) continue;
       if (alternative.isNotEmpty &&
-          (!operations.containsKey(alternative) || alternative == id)) continue;
+          (operationFor(alternative)==null || alternative == id)) continue;
       seen.add(id);
       output.add({'operationId':id,'alternativeId':alternative,
         'phase':phase,'problem':risk,'condition':condition,

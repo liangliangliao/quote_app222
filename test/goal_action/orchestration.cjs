@@ -144,6 +144,25 @@ delete g.hold;suggestion.operationScope=aiOperationScope(g)
 chooseAICapability('36.2')
 assert.equal(calls.at(-1).cmd,'work')
 assert.equal(calls.at(-1).operation,'36.2')
+g.act.need='报名资格';g.act.checked=false
+const tree={...row,operationId:'37.tree',alternativeId:'49.2',problem:'资格未知'}
+assert.equal(aiOperationChoices([tree]).length,1)
+assert.equal(aiAllowed(g,'37.tree'),true)
+assert.notEqual(aiDescribe('37.1').title,aiDescribe('37.tree').title)
+suggestion={mode:'current',operationScope:aiOperationScope(g),recommendations:[tree]}
+workBusy=false
+chooseAICapability('37.tree')
+assert.equal(calls.at(-1).cmd,'work')
+assert.equal(calls.at(-1).operation,'37.tree')
+booted=true;db.welcome=false;let linked=false,preview
+const q='报名资格尚未核实'
+const originalAsk=askOptions
+askOptions=(mode,draft)=>{linked=mode==='current';preview=draft}
+fields['#question']={value:q}
+serviceRoute('problemForGoal','')
+assert.ok(linked);assert.match(preview,/报名资格尚未核实/);assert.match(preview,/目标：/)
+askOptions=originalAsk
+console.log('PASS standalone problem can explicitly opt into existing goal adviser, without sending or altering goal')
 console.log('PASS AI catalogue validation, conditional predictions, JEV score display, stale/blocked guards and user-selected exact native operation')
 `,aiEnv)
 
@@ -163,12 +182,21 @@ const flow=vm.runInNewContext(source+`
  g.events.unshift({id:'actual',act:g.act.id,rev:g.rev,kind:'实际观察',observed:'报名资格不符合'})
  const prior=resolve;prior({decision:'过时建议',recommendations:[]});await first
  assert.equal(requests.length,2);assert.match(requests[1].args.question,/报名资格不符合/)
- resolve({decision:'先核实可替代条件',recommendations:[]})
+ const prerequisite={operationId:'37.tree',alternativeId:'49.2',phase:'current',problem:'缺资格',condition:'前提有疑问',reason:'核实官方规则',difference:'真实前提和假设检验不同',next:'核对资格'}
+ resolve({decision:'先核实可替代条件',recommendations:[prerequisite]})
  await Promise.resolve();await Promise.resolve()
  assert.equal(guideStates.get(g.id).result.decision,'先核实可替代条件')
+ assert.equal(guideStates.get(g.id).result.recommendations[0].operationId,'37.tree')
  await guideTick(g);assert.equal(requests.length,2)
- g.status='paused';await guideTick(g);assert.equal(requests.length,2)
- g.status='active';guideStates.delete(g.id);await guideTick(g);assert.equal(requests.length,2)
+ // On the same goal, the returned observation changes the recommendation.
+ g.events.unshift({id:'open',act:g.act.id,rev:g.rev,kind:'实际观察',observed:'资格确认且报名开放'})
+ const next=guideTick(g);assert.equal(requests.length,3);assert.match(requests[2].args.question,/资格确认且报名开放/)
+ resolve({decision:'直接提交并保存回执',recommendations:[]});await next
+ assert.equal(guideStates.get(g.id).result.decision,'直接提交并保存回执')
+ assert.equal(guideStates.get(g.id).result.recommendations.length,0)
+ assert.equal(aiAllowed(g,'37.tree'),false)
+ g.status='paused';await guideTick(g);assert.equal(requests.length,3)
+ g.status='active';guideStates.delete(g.id);await guideTick(g);assert.equal(requests.length,3)
  console.log('PASS continuous guide opts in, re-ranks on real record, discards stale advice, skips unchanged and paused context')
 })()
 `,flowEnv)

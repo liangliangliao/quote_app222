@@ -140,8 +140,8 @@ class JourneyServices {
       final result=await _capabilityJudge.assessForecastQuestions(
        state:{'question':question,'catalogueCandidates':[
         for(final r in choices)
-         {'operation':catalog.operations[r['operationId']],
-          'alternative':catalog.operations[r['alternativeId']],
+         {'operation':catalog.operationFor(r['operationId'] as String),
+          'alternative':catalog.operationFor(r['alternativeId'] as String),
           'hypothesis':r}
        ]},
        questions:{

@@ -12,6 +12,11 @@ void main() {
     expect(catalog.graph['operations'], hasLength(291));
     expect(catalog.graph['modules'], hasLength(63));
     expect(catalog.graphPrompt(),contains('36.2'));
+    expect(catalog.graphPrompt(),contains('本操作专属交付'));
+    expect(catalog.graphPrompt(),contains('明确想做，但能预见具体阻碍'));
+    expect(catalog.graphPrompt(),contains('已经决定，行动临近却启动不了'));
+    expect(catalog.operationFor('37.tree')?['title'],'核实必要前提');
+    expect(catalog.operationFor('37.1')?['title'],'OneNote · 选取已同步笔记');
     expect(catalog.operations, hasLength(291));
     expect(catalog.modules.where((m)=>m['reserved']==true), hasLength(3));
     expect(catalog.operations['36.2']?['title'], '形成行为步骤');
@@ -38,6 +43,10 @@ void main() {
     expect(choices.map((r)=>r['operationId']),['36.2','49.2']);
     expect(choices.first.containsKey('command'),isFalse);
     expect(choices.last['phase'],'possible');
+    final prerequisite=catalog.parseRecommendations([
+      {...row,'operationId':'37.tree','alternativeId':'49.2'}
+    ]);
+    expect(prerequisite.single['operationId'],'37.tree');
   });
   test('incomplete registry fails clearly rather than claiming full catalogue', (){
     expect(()=>CapabilityAdviceCatalog.parse(' const catalogue={\n // Rank by an explicit difficulty'),throwsFormatException);

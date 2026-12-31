@@ -133,12 +133,16 @@ function trySource(k){
 // No state write on AI response. Only an explicit selection reaches draftPlan.
 let suggestion=null
 const aiOperationScope=g=>JSON.stringify([g.id,g.rev,g.title,g.standard,g.why,g.policy,g.steps,g.at,g.act.id,g.act.name,g.act.first,g.act.need,g.act.checked,g.act.proof,g.act.started,g.act.date,g.act.time,g.status,stateOf(g),fulfillment(g).objectId,g.hold,g.help?.id,g.sourceWarning,g.events[0]?.id,db.use])
+// The original problem-tree port has a named ID, distinct from OneNote 37.1.
+const aiDescribe=id=>id==='37.tree'?{name:'问题树',title:'核实必要前提'}:goalPathways.describe(id)
+const aiAllowed=(g,id)=>id==='37.tree'?workReady(g)&&workStage(g).ops.includes(id):goalPathways.recommendationAllowed(g,id)
+function aiDispatch(id){if(id==='37.tree')return workDispatch('handoff',id);return pathDispatch('pathV2',id)}
 function aiOperationChoices(rows){
  const seen=new Set()
  return (Array.isArray(rows)?rows:[]).filter(r=>{
-  const o=goalPathways.describe(r?.operationId)
+  const o=aiDescribe(r?.operationId)
   if(!o||seen.has(r.operationId)||!['current','possible'].includes(r.phase))return false
-  if(r.alternativeId&&(!goalPathways.describe(r.alternativeId)||r.alternativeId===r.operationId))return false
+  if(r.alternativeId&&(!aiDescribe(r.alternativeId)||r.alternativeId===r.operationId))return false
   if(!['problem','condition','reason','difference','next'].every(k=>typeof r[k]==='string'&&r[k].trim()))return false
   seen.add(r.operationId);return true
  }).slice(0,5)
@@ -148,11 +152,11 @@ function aiCapabilitySection(mode,choices,jev){
  const g=goal(),live=mode==='guide'||mode==='current'&&suggestion?.operationScope===aiOperationScope(g)
  const current=choices.filter(x=>x.phase==='current'),possible=choices.filter(x=>x.phase==='possible')
  const render=(r,i)=>{
-  const id=r.operationId,o=goalPathways.describe(id),alt=goalPathways.describe(r.alternativeId)
+  const id=r.operationId,o=aiDescribe(id),alt=aiDescribe(r.alternativeId)
   const score=jev?.status==='JEV'?jev.answers?.['cap_'+id]:null
   const initial=mode==='new'&&r.phase==='current'&&pending.mode==='new'
-  const good=live&&r.phase==='current'&&goalPathways.recommendationAllowed(g,id)
-  const alternate=live&&r.phase==='current'&&alt&&goalPathways.recommendationAllowed(g,r.alternativeId)
+  const good=live&&r.phase==='current'&&aiAllowed(g,id)
+  const alternate=live&&r.phase==='current'&&alt&&aiAllowed(g,r.alternativeId)
   const nextLabel=goalPathways.relation(id)?.targetTitle
   return '<section class="panel gap">'+small(r.phase==='possible'?'条件性预测':'当前优先 '+(i+1),'sea')+
    '<h3>'+esc(o.name+' · '+o.title)+'</h3><p>'+esc(r.problem)+'</p>'+
@@ -177,8 +181,8 @@ function chooseAICapability(id){
  if(!suggestion||suggestion.mode!=='current'||suggestion.operationScope!==aiOperationScope(g))
    return notify('当前行动或事实已变化，请重新分析')
  const offered=suggestion.recommendations?.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id))
- if(!offered||!goalPathways.recommendationAllowed(g,id))return notify('这项功能当前不可用，先核对条件')
- pathDispatch('pathV2',id)
+ if(!offered||!aiAllowed(g,id))return notify('这项功能当前不可用，先核对条件')
+ aiDispatch(id)
 }
 // Session-scoped, explicit opt-in. An unchanged checkpoint never re-queries;
 // an actual result or changed action causes a fresh all-catalogue decision.
@@ -189,13 +193,14 @@ function guidePrefer(id){
 }
 function guideInitialPick(){
  const g=goal(),entry=initialGuideChoices.get(g.id)
- if(!entry||entry.scope!==aiOperationScope(g)||!goalPathways.recommendationAllowed(g,entry.id))return notify('当前状态变化，请重新分析')
- initialGuideChoices.delete(g.id);pathDispatch('pathV2',entry.id)
+ if(!entry||entry.scope!==aiOperationScope(g)||!aiAllowed(g,entry.id))return notify('当前状态变化，请重新分析')
+ initialGuideChoices.delete(g.id);aiDispatch(entry.id)
 }
 const guideEligible=g=>embedded&&booted&&!!g&&!g.demo&&!db.welcome&&!isClosed(g)&&g.status!=='paused'&&!g.sourceWarning
 function guideContext(g){
  const a=g.act,limit=(x,n=300)=>String(x??'').slice(0,n)
  const event=g.events[0],lastResult=g.events.find(e=>e.act===a.id&&e.rev===g.rev&&e.result)
+ const receipt=workEvents(g)[0]?.transfer
  return ['目标：'+limit(g.title),'达成标准：'+limit(g.standard,600),
  '本人理由及限制：'+limit(g.why),'优先条件：'+limit(g.policy?.rule),
  '阶段：'+limit(g.steps[g.at]?.name)+'；已完成 '+counts(g)+'/'+g.steps.length,
@@ -205,13 +210,14 @@ function guideContext(g){
  '当前安排：'+limit(a.date)+' '+limit(a.time),'当前状态：'+stateOf(g)+' / '+g.status,
  '限制类型：'+limit(g.hold?.key),'最近实际记录：'+(event?[limit(event.kind),limit(event.what),limit(event.observed||event.note,600),event.operation?'原操作 '+event.operation:''].filter(Boolean).join('；'):'暂无'),
  '最近本行动结果：'+(lastResult?[limit(lastResult.kind),limit(lastResult.observed||lastResult.note,500)].join('；'):'暂无'),
+ '最近原生专项回执：'+(receipt?[limit(receipt.operation),limit(receipt.kind),limit(receipt.data?.status),limit(receipt.data?.actionState),limit(receipt.data?.observed||receipt.text,600)].filter(Boolean).join('；'):'暂无'),
  '知识参考：'+(db.use?'可以按需推荐':'关闭，不推荐依赖知识参考的操作'),
  '只推荐与当前事实相关的可选操作。'].join('\n')
 }
 function guidePanel(g){
  if(!embedded||g.demo||isClosed(g)||g.status==='paused')return ''
  const st=guideStates.get(g.id)
- if(!st){const entry=initialGuideChoices.get(g.id),o=entry&&entry.scope===aiOperationScope(g)&&goalPathways.describe(entry.id);return '<section class="panel gap"><h2>AI 全程引路</h2>'+(o?hint(esc(o.name+' · '+o.title),'建立目标时选择的首项功能')+(goalPathways.recommendationAllowed(g,entry.id)?btn('进入首选功能','guideInitialPick','soft'):'<p class="muted">还需符合当前条件才可进入。</p>'):'')+'<p class="muted">从全部已有功能中选择最适合当下的一步，实际结果改变后重新判断。</p>'+btn('启用全程引路','guideEnable','soft','bulb')+'</section>'}
+ if(!st){const entry=initialGuideChoices.get(g.id),o=entry&&entry.scope===aiOperationScope(g)&&aiDescribe(entry.id);return '<section class="panel gap"><h2>AI 全程引路</h2>'+(o?hint(esc(o.name+' · '+o.title),'建立目标时选择的首项功能')+(aiAllowed(g,entry.id)?btn('进入首选功能','guideInitialPick','soft'):'<p class="muted">还需符合当前条件才可进入。</p>'):'')+'<p class="muted">从全部已有功能中选择最适合当下的一步，实际结果改变后重新判断。</p>'+btn('启用全程引路','guideEnable','soft','bulb')+'</section>'}
  const live=st.scope===aiOperationScope(g)&&st.result
  return '<section class="panel gap"><div class="line wrap"><h2>AI 全程引路</h2>'+link('关闭','guideDisable')+'</div>'+
  (live?hint(esc(st.result.decision),'此刻最适合的方向')+aiCapabilitySection('guide',st.result.recommendations||[]):
@@ -262,8 +268,8 @@ function guidePick(id){
  const g=goal(),st=guideStates.get(g.id)
  if(!st||st.scope!==aiOperationScope(g)||!guideEligible(g)||
    !st.result?.recommendations.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id))||
-   !goalPathways.recommendationAllowed(g,id))return notify('当前情况已改变，先等待最新建议')
- pathDispatch('pathV2',id)
+   !aiAllowed(g,id))return notify('当前情况已改变，先等待最新建议')
+ aiDispatch(id)
 }
 function askOptions(mode='current',draft){
  const g=goal(),a=g.act,newGoal=mode==='new',one=mode==='one'
@@ -282,6 +288,7 @@ function askOptions(mode='current',draft){
  show(one?'解决眼前的问题':newGoal?'AI · 从全 APP 选择实现目标的路线':'请 AI 帮我想办法',
   field('question',one?'哪件事需要解决？':'检查下面的内容，删掉不想发送的信息',prompt,one?'例如，瓶盖拧不开，怎样安全打开？':'补充具体困难','area','style="min-height:155px"')+
   '<p class="muted slim">调用 App 里配置的模型，需要联网。结果仅供核对和选择。</p>'+
+  (one&&guideEligible(g)?btn('关联当前目标，比较全 APP 已有功能','problemForGoal','soft','route'):'')+
   (one?btn('先用本地方法','manualProblem','soft'):btn('继续用本地路线',newGoal?'backRoutes':'plan','soft'))+
   (one?(db.problems||[]).slice(0,10).map((r,i)=>item(r.q,r.result+' · '+r.fact,'problemHistory:'+i,'note')).join(''):''),
   '预览并发送','generate:'+mode)
@@ -420,6 +427,14 @@ function serviceRoute(cmd,k){
  case 'experimentFrom':trySource(k);break
  case 'alerts':alerts().catch(handleError);break
  case 'one':askOptions('one');break
+ case 'problemForGoal':{
+  const q=v('question')
+  if(!q.trim())return fail('请描述当前遇到的问题。')
+  if(!guideEligible(g))return notify('请先选定一个正在处理的个人目标')
+  // Explicit editable preview; do not send or adopt anything automatically.
+  askOptions('current',guideContext(g)+'\n用户当前遇到的具体问题：'+q)
+  break
+ }
  case 'newAI':askOptions('new');break
  case 'ask':askOptions();break
  case 'backRoutes':routeList('new',pending.policy,pending.routeBridge);break
