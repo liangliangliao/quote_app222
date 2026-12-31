@@ -35,7 +35,7 @@ function store(){
 function log(kind,what,note='',extra={}){let g=goal(),ev={id:uid(),kind,what,note,at:Date.now(),rev:g.rev,act:g.act.id,stage:g.steps[g.at]?.name,objectId:fulfillment(g).objectId,...extra};g.events.unshift(ev);return ev}
 function notify(t){clearTimeout(toastTimer);$('#toast').textContent=t;$('#toast').className='show';toastTimer=setTimeout(()=>$('#toast').className='',2900)}
 function fail(t,ok=false){const e=$('#error');if(!e){notify(t);return}e.style.color=ok?'#166659':'';e.innerText=t;e.scrollIntoView({block:'nearest'})}
-function close(){sheetVersion++;pending={};D.close();D.innerHTML=''}
+function close(){sheetVersion++;pending={};D.close();D.innerHTML='';if(booted&&tab==='today'&&!db.welcome)setTimeout(()=>{if(!D.open&&tab==='today')guideTick(goal())},0)}
 function finish(t='',to=tab){close();tab=to;store();draw();if(t)notify(local?t:'未能保存到浏览器，请在关闭前复制记录。')}
 function show(title,body,ok='',cmd='',cancel='取消',back='close'){
  sheetVersion++;D.innerHTML=`<div class="line sheetHead"><h2 id="sheet-title">${esc(title)}</h2><button class="ico" data-go="close" type="button" aria-label="关闭窗口">${icon('close',23)}</button></div><div class="sheetBody">${body}<p id="error" class="error" role="alert"></p></div>${ok?`<div class="sheetFoot">${btn(cancel,back)}${btn(ok,cmd,'primary')}</div>`:''}`
@@ -58,10 +58,10 @@ function draw(){
  }
  let g=goal(),dt=new Date(),dy=(dt.getMonth()+1)+'月'+dt.getDate()+'日　星期'+'日一二三四五六'[dt.getDay()]
  $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
- app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?home(g)+launchers(g)+extraSupport(g):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
+ app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?home(g)+'<div id="guidePanel">'+guidePanel(g)+'</div>'+launchers(g)+extraSupport(g):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
  $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="index">${icon('layers',16)}原有 63 个入口的去向</button>`
  if(typeof workRestore==='function'&&tab==='today')workRestore(g)
- persistence();if(tab==='tools'&&subtab==='index')filterList()
+ persistence();if(tab==='tools'&&subtab==='index')filterList();if(tab==='today')guideTick(g)
 }
 function home(g){
  let a=g.act,s=g.status,x=g.experiments?.find(e=>!e.feedback&&e.appliedTo===g.act.id),title=a.name,first=a.first,timer=a.started,buttons=btn(timer?`<span class="timecode">${formatTimer(a)}</span>`:'开始行动',timer?'live':'start','primary','play')+btn('我卡住了','block','','help')+btn('记录结果','result','text','pen')
@@ -189,6 +189,7 @@ function adopt(){
  delete g.help;delete g.remaining;delete g.hold;g.act=a;g.status='active';g.policy=pending.policy||null;pendingPlan(g)
  if(fresh&&pending.source)sourceBound(g,pending.source)
  log(fresh?'选择路线':'调整路线',name,steps.join(' · ')+'\n先做 · '+a.name)
+ if(fresh&&pending.entryChoice&&goalPathways.describe(pending.entryChoice))initialGuideChoices.set(g.id,{id:pending.entryChoice,scope:aiOperationScope(g)})
  pending={};finish(fresh?'目标已建立，行动由你开始':'已更新计划，原记录已保留','today')
 }
 function detail(){
@@ -482,7 +483,7 @@ function route(str){
   break
  case 'switch':show('切换目标',db.goals.map(h=>item(h.title,(h.demo?'示例 · ':'')+label(h),'pick:'+h.id,'flag',h.id===db.id?'':'sea','tile',h.id===db.id?small('当前'):'' )).join('')+`<div class="ctas">${btn('新建目标','new','soft','plus')}${link('管理目标','tab:goals')}</div>`);break
  case 'edit':createGoal(true);break
- case 'choose':if(!v('gt'))return fail('请先写一句目标。');pending={title:v('gt'),standard:v('gs'),why:v('gw'),source:pending.source};{let r=v('newBound');routeList('new',r?asPolicy(r,'verify',49):null,r?{ids:[49,48],kind:'plan',label:'核实必要条件'}:null)}break
+ case 'choose':if(!v('gt'))return fail('请先写一句目标。');pending={title:v('gt'),standard:v('gs'),why:v('gw'),source:pending.source};{let r=v('newBound');routeList('new',r?asPolicy(r,'verify',49):null,r?{ids:[49,48],kind:'plan',label:'核实必要条件'}:null);if(embedded)askOptions('new')}break
  case 'updateGoal':if(!v('gt')||!v('gs'))return fail('请填写目标和达成标准。');if(!isClosed(g)){log('更新目标',v('gt'),'原标准 · '+g.standard+'\n新标准 · '+v('gs'));g.title=v('gt');g.standard=v('gs');g.why=v('gw');finish('已保存目标')}else fail('请先重新打开目标，再修改标准。');break
  case 'plan':routeList('switch');break
  case 'reroute':routeList(pending.mode,pending.policy,pending.routeBridge);break

@@ -5,9 +5,13 @@ import 'package:quote_app/goal_action/capability_advice.dart';
 void main() {
   final catalog = CapabilityAdviceCatalog.parse(
       File('assets/goal_action/pathways.js').readAsStringSync(),
-      handoffSource: File('assets/goal_action/handoff.js').readAsStringSync());
+      handoffSource: File('assets/goal_action/handoff.js').readAsStringSync(),
+      graphSource: File('assets/goal_action/capability_graph.json').readAsStringSync());
   test('bundled catalogue exposes 63 preserved modules, plus coordinator', () {
     expect(catalog.modules, hasLength(64));
+    expect(catalog.graph['operations'], hasLength(291));
+    expect(catalog.graph['modules'], hasLength(63));
+    expect(catalog.graphPrompt(),contains('36.2'));
     expect(catalog.operations, hasLength(291));
     expect(catalog.modules.where((m)=>m['reserved']==true), hasLength(3));
     expect(catalog.operations['36.2']?['title'], '形成行为步骤');

@@ -33,6 +33,8 @@ class _GoalActionPageState extends State<GoalActionPage>
   Future<void> updates = Future.value();
   Document? saved;
   int generation = 0;
+  final _guideConsent=<String>{};
+  final _guideRunning=<String>{};
   @override
   void initState() {
     super.initState();
@@ -103,6 +105,7 @@ class _GoalActionPageState extends State<GoalActionPage>
     busy = true;
     loaded = false;
     final epoch = ++generation;
+    _guideConsent.clear();
     try {
       await updates;
       final snapshot = await store.read();
@@ -217,6 +220,26 @@ class _GoalActionPageState extends State<GoalActionPage>
         case 'copy':
           await Clipboard.setData(ClipboardData(text: m['text'] as String));
           result = true;
+        case 'guideEnable':
+          final enableGoal=m['goal'] as String;
+          final preview=m['question'] as String;
+          if(enableGoal.isEmpty||preview.length>8000)throw ArgumentError();
+          final guideAllowed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+            title:const Text('启用当前目标的 AI 全程引路？'),
+            content:SingleChildScrollView(child:Text('在本次知行页面会话中，当当前目标、计划、行动或已记录结果改变时，自动把该目标的必要上下文及静态能力目录发送给当前配置的AI。不会读取其他模块的私密原始数据，不会自动执行、改计划或调用JEV。可随时关闭；暂停或结束后停止。首次上下文如下：\n\n$preview')),
+            actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('暂不启用')),
+              FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('同意全程引路'))]));
+          if(guideAllowed==true&&mounted&&generation==epoch&&widget.active){_guideConsent.add(enableGoal);result=true;}else{result=false;}
+        case 'guideDisable':
+          _guideConsent.remove(m['goal'] as String);
+          result=true;
+        case 'guide':
+          final gid=m['goal'] as String;
+          if(!_guideConsent.contains(gid)||_guideRunning.contains(gid))throw StateError('Guide unavailable');
+          _guideRunning.add(gid);
+          try {result=await services.guide(m['question'] as String);}
+          finally{_guideRunning.remove(gid);}
+          if(!_guideConsent.contains(gid))result=null;
         case 'ai':
           final prompt = m['question'] as String;
           final problem = m['problem'] == true;
@@ -281,7 +304,7 @@ class _GoalActionPageState extends State<GoalActionPage>
                   e.message.length < 170 &&
                   RegExp('[一-龥]').hasMatch(e.message)
               ? e.message
-              : command == 'ai'
+              : (command == 'ai'||command=='guide')
                   ? 'AI 方案暂不可用。请检查设置和网络，或重新生成。仍可使用本地路线。'
                   : '暂时无法读取或打开，原记录已保留，请稍后重试。'
         });

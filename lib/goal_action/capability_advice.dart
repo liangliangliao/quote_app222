@@ -4,16 +4,18 @@ import 'journey_store.dart';
 
 /// One source of truth: the bundled, existing operation catalogue.
 class CapabilityAdviceCatalog {
-  CapabilityAdviceCatalog._(this.modules, this.operations);
+  CapabilityAdviceCatalog._(this.modules, this.operations, this.graph);
+  final Document graph;
   final List<Document> modules;
   final Map<String, Document> operations;
 
   static Future<CapabilityAdviceCatalog> load() async => parse(
       await rootBundle.loadString('assets/goal_action/pathways.js'),
-      handoffSource: await rootBundle.loadString('assets/goal_action/handoff.js'));
+      handoffSource: await rootBundle.loadString('assets/goal_action/handoff.js'),
+      graphSource: await rootBundle.loadString('assets/goal_action/capability_graph.json'));
 
   static CapabilityAdviceCatalog parse(String source,
-      {String handoffSource = ''}) {
+      {String handoffSource = '', String graphSource = ''}) {
     final moduleRows = <Document>[];
     final operations = <String, Document>{};
     final end = source.indexOf(' // Rank by an explicit difficulty');
@@ -73,7 +75,40 @@ class CapabilityAdviceCatalog {
       {'id': 21, 'name': '心理学', 'reserved': true},
     ]);
     moduleRows.sort((a,b) => (a['id'] as int).compareTo(b['id'] as int));
-    return CapabilityAdviceCatalog._(moduleRows, operations);
+    final graph=graphSource.isEmpty?<String,dynamic>{}:jsonDecode(graphSource) as Document;
+    if(graph.isNotEmpty){
+      final nodes=graph['operations'] as Document;
+      final modules=graph['modules'] as Document;
+      if(nodes.length!=operations.length||!operations.keys.every(nodes.containsKey)||
+          modules.length!=63||!List.generate(63,(i)=>(i+1).toString()).every(modules.containsKey)){
+        throw const FormatException('Capability graph and operation catalogue disagree');
+      }
+      for(final row in nodes.values){
+        if(row is! List||row.length!=6||row[1] is! List||
+            !(row[1] as List).every((id)=>operations.containsKey(id))){
+          throw const FormatException('Invalid capability relationship');
+        }
+      }
+    }
+    return CapabilityAdviceCatalog._(moduleRows, operations,graph);
+  }
+
+  /// Full ranked search scope plus explicit similarity edges. Repeated inputs
+  /// and outputs are factored by family to keep the prompt practical.
+  String graphPrompt(){
+    if(graph.isEmpty)return '';
+    final nodes=graph['operations'] as Document;
+    final families=<String,Document>{};
+    for(final e in nodes.entries){
+      final row=e.value as List;
+      final family=families.putIfAbsent(row[0] as String,()=>{'input':row[2],'output':row[3],'members':<String,List>{}});
+      (family['members'] as Map<String,List>)[e.key]=row[1] as List;
+    }
+    return '''全模块覆盖图（63入口，静态控件候选数不代表已核实操作）：
+${jsonEncode(graph['modules'])}
+能力族网络：每项成员ID映射到相似操作ID；结合目录的具体功能、触发与输出比较，不等同于可互换的业务接口。
+${jsonEncode(families)}''';
+
   }
 
   String prompt() => '''
@@ -90,6 +125,7 @@ class CapabilityAdviceCatalog {
 22行为观察（现实事实）、40自我证据（限制自我判断）、46证据成长（对照实际结果）、知行64（最终验收）。
 36概念实践（动作拆解）、54知行树与课程（按需选择思想方法），媒体、量表和日记等为可选而非每步必用。
 ${jsonEncode(modules)}
+${graphPrompt()}
 ''';
 
   /// Only allow known operation IDs. Never accept a model-supplied URL,

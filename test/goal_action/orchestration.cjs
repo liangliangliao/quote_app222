@@ -146,3 +146,30 @@ assert.equal(calls.at(-1).cmd,'work')
 assert.equal(calls.at(-1).operation,'36.2')
 console.log('PASS AI catalogue validation, conditional predictions, JEV score display, stale/blocked guards and user-selected exact native operation')
 `,aiEnv)
+
+// Whole-journey opt-in, global re-ranking after a real result; no repeated
+// model call for unchanged state, stale results never open a specialist.
+const flowEnv={...aiEnv,calls:[],GoalHost:{postMessage(){}}}
+const flow=vm.runInNewContext(source+`
+(async()=>{
+ const g=seed();delete g.demo;g.act.date=day(2);g.act.fixed=false;g.act.need='';g.act.checked=true
+ db.goals=[g];db.id=g.id;db.welcome=false;db.use=true;booted=true
+ let requests=[],resolve
+ invoke=(cmd,args)=>{requests.push({cmd,args});return new Promise(r=>resolve=r)}
+ guideTick(g);assert.equal(requests.length,0)
+ guideStates.set(g.id,{scope:null,running:false,result:null,error:false})
+ const first=guideTick(g);assert.equal(requests.length,1);assert.equal(requests[0].cmd,'guide')
+ await guideTick(g);assert.equal(requests.length,1)
+ g.events.unshift({id:'actual',act:g.act.id,rev:g.rev,kind:'实际观察',observed:'报名资格不符合'})
+ const prior=resolve;prior({decision:'过时建议',recommendations:[]});await first
+ assert.equal(requests.length,2);assert.match(requests[1].args.question,/报名资格不符合/)
+ resolve({decision:'先核实可替代条件',recommendations:[]})
+ await Promise.resolve();await Promise.resolve()
+ assert.equal(guideStates.get(g.id).result.decision,'先核实可替代条件')
+ await guideTick(g);assert.equal(requests.length,2)
+ g.status='paused';await guideTick(g);assert.equal(requests.length,2)
+ g.status='active';guideStates.delete(g.id);await guideTick(g);assert.equal(requests.length,2)
+ console.log('PASS continuous guide opts in, re-ranks on real record, discards stale advice, skips unchanged and paused context')
+})()
+`,flowEnv)
+flow.catch(e=>{console.error(e);process.exitCode=1})
