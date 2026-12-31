@@ -8,7 +8,10 @@ function invoke(cmd,data={}){
  if(!embedded)return Promise.reject(Error('请在名人名言 App 的知行页面使用此服务。'))
  const request=uid()
  return new Promise((resolve,reject)=>{
-  replies.set(request,{resolve,reject})
+  const timer=['guide','ai','capabilityGraph'].includes(cmd)?setTimeout(()=>{
+   if(replies.delete(request))reject(Error('服务暂时没有响应，可重试或继续本地操作。'))
+  },cmd==='capabilityGraph'?12000:210000):null
+  replies.set(request,{resolve,reject,timer})
   postHost({...data,cmd,request})
  })
 }
@@ -27,13 +30,19 @@ function receiveHost(data){
  }
  if(kind==='reply'){
   const cb=replies.get(val.request);replies.delete(val.request)
+  if(cb?.timer)clearTimeout(cb.timer)
   if(cb)val.error?cb.reject(Error(val.error)):cb.resolve(val.result)
  }
  if(kind==='saved' && val>=savedSeq){savedSeq=val;if(val===saveSeq){local=true;if(hostWarning.startsWith('保存失败'))hostWarning=''}}
  if(kind==='saveError'&&val===saveSeq){local=false;hostWarning='保存失败，离开前请点页面下方重试或在设置中导出记录。'}
  if(kind==='warn')hostWarning=val
+ if(kind==='visibility'){
+  guideVisible=!!val
+  if(guideVisible&&booted&&!db.welcome)guideTick(goal())
+ }
  if(kind==='refresh'&&!D.open){draw();if(booted&&!db.welcome)sourceWatch(goal())}
  if(kind==='back'){
+  const net=$('#goalNetwork');if(net?.open){net.close();return}
   if(D.open)close()
   else if(tab!=='today')goTo('today')
   else postHost({cmd:'home'})
@@ -132,145 +141,6 @@ function trySource(k){
 
 // No state write on AI response. Only an explicit selection reaches draftPlan.
 let suggestion=null
-const aiOperationScope=g=>JSON.stringify([g.id,g.rev,g.title,g.standard,g.why,g.policy,g.steps,g.at,g.act.id,g.act.name,g.act.first,g.act.need,g.act.checked,g.act.proof,g.act.started,g.act.date,g.act.time,g.status,stateOf(g),fulfillment(g).objectId,g.hold,g.help?.id,g.sourceWarning,g.events[0]?.id,db.use])
-// The original problem-tree port has a named ID, distinct from OneNote 37.1.
-const aiDescribe=id=>id==='37.tree'?{name:'问题树',title:'核实必要前提'}:goalPathways.describe(id)
-const aiAllowed=(g,id)=>id==='37.tree'?workReady(g)&&workStage(g).ops.includes(id):goalPathways.recommendationAllowed(g,id)
-function aiDispatch(id){if(id==='37.tree')return workDispatch('handoff',id);return pathDispatch('pathV2',id)}
-function aiOperationChoices(rows){
- const seen=new Set()
- return (Array.isArray(rows)?rows:[]).filter(r=>{
-  const o=aiDescribe(r?.operationId)
-  if(!o||seen.has(r.operationId)||!['current','possible'].includes(r.phase))return false
-  if(r.alternativeId&&(!aiDescribe(r.alternativeId)||r.alternativeId===r.operationId))return false
-  if(!['problem','condition','reason','difference','next'].every(k=>typeof r[k]==='string'&&r[k].trim()))return false
-  seen.add(r.operationId);return true
- }).slice(0,5)
-}
-function aiCapabilitySection(mode,choices,jev){
- if(mode==='one')return ''
- const g=goal(),live=mode==='guide'||mode==='current'&&suggestion?.operationScope===aiOperationScope(g)
- const current=choices.filter(x=>x.phase==='current'),possible=choices.filter(x=>x.phase==='possible')
- const render=(r,i)=>{
-  const id=r.operationId,o=aiDescribe(id),alt=aiDescribe(r.alternativeId)
-  const score=jev?.status==='JEV'?jev.answers?.['cap_'+id]:null
-  const initial=mode==='new'&&r.phase==='current'&&pending.mode==='new'
-  const good=live&&r.phase==='current'&&aiAllowed(g,id)
-  const alternate=live&&r.phase==='current'&&alt&&aiAllowed(g,r.alternativeId)
-  const nextLabel=goalPathways.relation(id)?.targetTitle
-  return '<section class="panel gap">'+small(r.phase==='possible'?'条件性预测':'当前优先 '+(i+1),'sea')+
-   '<h3>'+esc(o.name+' · '+o.title)+'</h3><p>'+esc(r.problem)+'</p>'+
-   '<p><strong>为什么选它：</strong>'+esc(r.reason)+'</p>'+
-   '<p><strong>适用条件：</strong>'+esc(r.condition)+'</p>'+
-   '<p><strong>与相似功能的差异：</strong>'+esc(r.difference)+'</p>'+
-   (alt?hint(esc(alt.name+' · '+alt.title),'另一种具体选择'):'')+
-   '<p>下一步 · '+esc(r.next)+'</p>'+
-   (nextLabel?'<p class="muted">目录中的接续候选 · '+esc(nextLabel)+'（以真实反馈判断）</p>':'')+
-   (score&&typeof score.score==='number'&&Number.isFinite(score.score)?'<p class="muted">JEV适用性复核 '+Math.round(score.score*100)+'/100；不是行动成功概率。'+(typeof score.confidence==='number'?' 模型信心 '+Math.round(score.confidence*100)+'/100。':'')+'</p>':'')+
-   (initial?btn(pending.entryChoice===id?'已选为第一项':'选为目标的首选功能','guidePrefer:'+id,'soft'):good?btn('使用这项已有功能',(mode==='guide'?'guidePick:':'pickCapability:')+id,'soft'): '<p class="muted">仅作参考；当前状态或所列条件未确认时不自动调用。</p>')+
-   (initial&&alt?btn(pending.entryChoice===r.alternativeId?'已选此替代功能':'选另一项为首选','guidePrefer:'+r.alternativeId,'soft'):alternate?btn('改用另一项已有功能',(mode==='guide'?'guidePick:':'pickCapability:')+r.alternativeId,'soft'):'')+'</section>'
- }
- return '<h2 class="gap">AI · 现有能力决策与预测</h2>'+
-  '<p class="muted">这些候选是基于目录和本次事实的模型判断，不是已发生的困难，也不代表有保证的结果。</p>'+
-  (jev&&jev.status!=='JEV'?'<p class="muted">JEV复核没有可用结果，以下仅为LLM建议。</p>':'')+
-  (choices.length?'': '<p class="muted">AI未返回有效的目录操作，可继续采用下方路线或已有专项。</p>')+
-  current.map(render).join('')+(possible.length?'<h3>后续可能遇到的问题</h3>'+possible.map(render).join(''):'')
-}
-function chooseAICapability(id){
- const g=goal()
- if(!suggestion||suggestion.mode!=='current'||suggestion.operationScope!==aiOperationScope(g))
-   return notify('当前行动或事实已变化，请重新分析')
- const offered=suggestion.recommendations?.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id))
- if(!offered||!aiAllowed(g,id))return notify('这项功能当前不可用，先核对条件')
- aiDispatch(id)
-}
-// Session-scoped, explicit opt-in. An unchanged checkpoint never re-queries;
-// an actual result or changed action causes a fresh all-catalogue decision.
-const guideStates=new Map(), initialGuideChoices=new Map()
-function guidePrefer(id){
- if(suggestion?.mode!=='new'||pending.mode!=='new'||!suggestion.recommendations?.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id)))return
- pending.entryChoice=id;optionsPage()
-}
-function guideInitialPick(){
- const g=goal(),entry=initialGuideChoices.get(g.id)
- if(!entry||entry.scope!==aiOperationScope(g)||!aiAllowed(g,entry.id))return notify('当前状态变化，请重新分析')
- initialGuideChoices.delete(g.id);aiDispatch(entry.id)
-}
-const guideEligible=g=>embedded&&booted&&!!g&&!g.demo&&!db.welcome&&!isClosed(g)&&g.status!=='paused'&&!g.sourceWarning
-function guideContext(g){
- const a=g.act,limit=(x,n=300)=>String(x??'').slice(0,n)
- const event=g.events[0],lastResult=g.events.find(e=>e.act===a.id&&e.rev===g.rev&&e.result)
- const receipt=workEvents(g)[0]?.transfer
- return ['目标：'+limit(g.title),'达成标准：'+limit(g.standard,600),
- '本人理由及限制：'+limit(g.why),'优先条件：'+limit(g.policy?.rule),
- '阶段：'+limit(g.steps[g.at]?.name)+'；已完成 '+counts(g)+'/'+g.steps.length,
- '计划阶段：'+g.steps.map(s=>limit(s.name,70)+(s.done?'（已确认）':'')).join('｜').slice(0,1000),
- '当前行动：'+limit(a.name),'第一步：'+limit(a.first),'完成依据：'+limit(a.proof),
- '前提：'+limit(a.need)+(a.need?(a.checked?'（已核对）':'（待核对）'):''),
- '当前安排：'+limit(a.date)+' '+limit(a.time),'当前状态：'+stateOf(g)+' / '+g.status,
- '限制类型：'+limit(g.hold?.key),'最近实际记录：'+(event?[limit(event.kind),limit(event.what),limit(event.observed||event.note,600),event.operation?'原操作 '+event.operation:''].filter(Boolean).join('；'):'暂无'),
- '最近本行动结果：'+(lastResult?[limit(lastResult.kind),limit(lastResult.observed||lastResult.note,500)].join('；'):'暂无'),
- '最近原生专项回执：'+(receipt?[limit(receipt.operation),limit(receipt.kind),limit(receipt.data?.status),limit(receipt.data?.actionState),limit(receipt.data?.observed||receipt.text,600)].filter(Boolean).join('；'):'暂无'),
- '知识参考：'+(db.use?'可以按需推荐':'关闭，不推荐依赖知识参考的操作'),
- '只推荐与当前事实相关的可选操作。'].join('\n')
-}
-function guidePanel(g){
- if(!embedded||g.demo||isClosed(g)||g.status==='paused')return ''
- const st=guideStates.get(g.id)
- if(!st){const entry=initialGuideChoices.get(g.id),o=entry&&entry.scope===aiOperationScope(g)&&aiDescribe(entry.id);return '<section class="panel gap"><h2>AI 全程引路</h2>'+(o?hint(esc(o.name+' · '+o.title),'建立目标时选择的首项功能')+(aiAllowed(g,entry.id)?btn('进入首选功能','guideInitialPick','soft'):'<p class="muted">还需符合当前条件才可进入。</p>'):'')+'<p class="muted">从全部已有功能中选择最适合当下的一步，实际结果改变后重新判断。</p>'+btn('启用全程引路','guideEnable','soft','bulb')+'</section>'}
- const live=st.scope===aiOperationScope(g)&&st.result
- return '<section class="panel gap"><div class="line wrap"><h2>AI 全程引路</h2>'+link('关闭','guideDisable')+'</div>'+
- (live?hint(esc(st.result.decision),'此刻最适合的方向')+aiCapabilitySection('guide',st.result.recommendations||[]):
-   st.running?'<p class="muted">正在根据最新进展重新推理全功能网络…</p>':
-   st.error?'<p class="muted">暂时无法获取建议。既有路线与记录不受影响。</p>':
-   '<p class="muted">等待重新分析当前进展。</p>')+
- (st.error?btn('重试','guideRetry','soft'):'')+'</section>'
-}
-async function guideEnable(){
- const g=goal()
- if(!guideEligible(g)||guideStates.has(g.id))return
- const accepted=await invoke('guideEnable',{goal:g.id,question:guideContext(g)})
- if(!accepted)return
- if(goal()!==g||!guideEligible(g)){invoke('guideDisable',{goal:g.id}).catch(()=>{});return}
- guideStates.set(g.id,{scope:null,running:false,result:null,error:false})
- draw()
-}
-function guideDisable(){
- const g=goal();guideStates.delete(g.id);invoke('guideDisable',{goal:g.id}).catch(()=>{});draw()
-}
-function guideRetry(){
- const st=guideStates.get(goal().id);if(!st||st.running)return
- st.scope=null;st.error=false;draw()
-}
-async function guideTick(g){
- const st=guideStates.get(g?.id)
- if(!st||!guideEligible(g)||tab!=='today'||D.open||st.running)return
- const scope=aiOperationScope(g)
- if(st.scope===scope)return
- st.scope=scope;st.result=null;st.error=false;st.running=true
- const node=$('#guidePanel');if(node)node.innerHTML=guidePanel(g)
- try{
-  const result=await invoke('guide',{goal:g.id,question:guideContext(g)})
-  if(guideStates.get(g.id)!==st||goal()!==g||!guideEligible(g)||scope!==aiOperationScope(g))return
-  if(!result||typeof result.decision!=='string'||!result.decision.trim()){st.error=true;return}
-  st.result={decision:result.decision,recommendations:aiOperationChoices(result.recommendations)}
- }catch(_){if(guideStates.get(g.id)===st)st.error=true}
- finally{
-  st.running=false
-  if(guideStates.get(g.id)===st&&goal()===g&&tab==='today'&&!D.open){
-   const el=$('#guidePanel');if(el)el.innerHTML=guidePanel(g)
-   // A new fact may have arrived while the first decision was pending.
-   if(guideEligible(g)&&st.scope!==aiOperationScope(g))guideTick(g)
-  }
- }
-}
-function guidePick(id){
- const g=goal(),st=guideStates.get(g.id)
- if(!st||st.scope!==aiOperationScope(g)||!guideEligible(g)||
-   !st.result?.recommendations.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id))||
-   !aiAllowed(g,id))return notify('当前情况已改变，先等待最新建议')
- aiDispatch(id)
-}
 function askOptions(mode='current',draft){
  const g=goal(),a=g.act,newGoal=mode==='new',one=mode==='one'
  const prompt=draft??(one?'':[
@@ -283,12 +153,12 @@ function askOptions(mode='current',draft){
   '当前情况 · '+focusData(g).name,
   '必要前提 · '+(a.need||'尚未指定')+(a.need?'（'+(a.checked?'已核对':'待核对')+'）':''),
   '当前时间安排 · '+(a.date||'未定')+' '+(a.time||''),
-  '最近事实 · '+(lastFact(g)?.observed||'暂无')])
+  '最近事实 · '+guideLastObservation(g),guideReceiptSummary(g)])
  ].join('\n'))
  show(one?'解决眼前的问题':newGoal?'AI · 从全 APP 选择实现目标的路线':'请 AI 帮我想办法',
   field('question',one?'哪件事需要解决？':'检查下面的内容，删掉不想发送的信息',prompt,one?'例如，瓶盖拧不开，怎样安全打开？':'补充具体困难','area','style="min-height:155px"')+
   '<p class="muted slim">调用 App 里配置的模型，需要联网。结果仅供核对和选择。</p>'+
-  (one&&guideEligible(g)?btn('关联当前目标，比较全 APP 已有功能','problemForGoal','soft','route'):'')+
+  (one&&guideEligible(g)?btn('关联当前目标，比较可用做法','problemForGoal','soft','route'):'')+
   (one?btn('先用本地方法','manualProblem','soft'):btn('继续用本地路线',newGoal?'backRoutes':'plan','soft'))+
   (one?(db.problems||[]).slice(0,10).map((r,i)=>item(r.q,r.result+' · '+r.fact,'problemHistory:'+i,'note')).join(''):''),
   '预览并发送','generate:'+mode)
@@ -301,7 +171,7 @@ async function generate(mode){
  const ver=sheetVersion
  suggestion={mode,question,token,operationScope:aiOperationScope(g)}
  try{
-  const result=await invoke('ai',{question,problem:mode==='one'})
+  const result=await invoke('ai',{question,problem:mode==='one',...(mode==='current'?{allowed:guideAvailability(g).allowed}:mode==='new'?{allowed:initialGuideOptions()}:{})})
   if(ver!==sheetVersion||!sameStage(goal(),token)||goal().act.id!==token.act||suggestion.operationScope!==aiOperationScope(goal()))return
   if(!result)return askOptions(mode,question)
   suggestion.routes=result.routes.map(r=>({
@@ -310,6 +180,7 @@ async function generate(mode){
   }))
   suggestion.analysis=result.analysis
   suggestion.recommendations=aiOperationChoices(result.recommendations)
+  suggestion.nextQuestion=typeof result.nextQuestion==='string'?result.nextQuestion:''
   suggestion.jev=result.jev
   optionsPage()
  }catch(e){
@@ -319,12 +190,12 @@ async function generate(mode){
 function optionsPage(){
  const {question,mode,analysis,routes}=suggestion
  show(mode==='one'?'可以怎样验证':'比较可选路线',
-  hint(esc(analysis||question),'先核对前提')+aiCapabilitySection(mode,suggestion.recommendations||[],suggestion.jev)+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
+  hint(esc(analysis||question),'先核对前提')+(suggestion.nextQuestion?hint(esc(suggestion.nextQuestion),'可以先澄清'):'' )+aiCapabilitySection(mode,suggestion.recommendations||[],suggestion.jev)+'<h3 class="gap">'+(mode==='one'?'核实方法':'可选计划')+'</h3>'+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
    <p>${esc(r.why)}</p><p class="muted">代价与边界 · ${esc(r.cost)}</p>${r.need?hint(esc(r.need),'先确认'):''}
    <ol>${r.items.map(x=>'<li>'+esc(x)+'</li>').join('')}</ol>
    <p>先做 · ${esc(r.first)}</p><p>验证 · ${esc(r.proof)}</p>
    ${btn(mode==='one'?'记录这次尝试':'按这条路线起草计划','pickAI:'+i,'soft')}</section>`).join('')+
-   btn('我想换个问法','cancelRequest')+btn('暂不采用','close','text'))
+   btn('我想换个问法','cancelRequest')+btn('暂不采用',mode==='new'?'backRoutes':'close','text'))
 }
 function chooseAI(i){
  const {mode,routes,token,question}=suggestion,r=routes[i]

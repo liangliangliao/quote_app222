@@ -139,7 +139,7 @@ function linkGroups(){
 }
 function mapPage(g){
  const now=currentStage(g)
- return `<section class="panel atlas"><div class="line wrap"><h2>从目标到兑现</h2>${link('查看完整计划','detail','flag')}</div><p class="muted slim">点开任一环节，查看它接收什么、怎样处理、下一步交给谁。</p>
+ return `<section class="panel atlas"><div class="line wrap"><h2>从目标到兑现</h2>${link('看功能关系图','net','layers')}${link('查看完整计划','detail','flag')}</div><p class="muted slim">点开任一环节，查看它接收什么、怎样处理、下一步交给谁。</p>
  <div class="pathline">${mainLine.map((k,i)=>`<button data-go="point:${k}" class="${now===k?'here':''}"><span class="nodenum">${now===k?icon('compass',17):'0'+(i+1)}</span><span><b>${cue(k)}</b><small>${esc(short(handoff(k,g),34))}</small></span></button>`).join('')}</div>
  ${activeTrace(g)}<div class="loop">${icon('route',20)}<span>未达标准</span>${link('复盘','point:review')}<span>→</span>${link('换一个条件','point:change')}<span>→</span>${link('再行动','point:act')}<span class="growlink">有用的做法 → ${link('保留经验','point:grow')}</span></div></section>
  <div class="columns mapcols"><section class="panel"><div class="line wrap"><h2>行动遇到困难时</h2>${link('处理当前困难','block','help')}</div><p class="muted slim">可以同时处理内在和外部困难。每种办法都回到同一个行动。</p>${linkGroups()}<div class="line wrap gap">${link('知识怎样变成行动','point:learn','bulb') }${link('知识参考','list:kb')}</div></section>

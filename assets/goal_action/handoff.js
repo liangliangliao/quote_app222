@@ -118,9 +118,9 @@ function workReceiptOps(g,r){
 function workDesk(g){
  if(!workReady(g))return ''
  const flow=workStage(g),list=workEvents(g),latest=list[0]
- const choices=flow.ops
- return `<div class="workDesk"><div class="line wrap"><strong>这一步可以用</strong>${link('AI比较可用功能','ask','bulb')}${link('全部专项','workMenu','search')}</div>
-   ${choices.length?'<div class="workChips">'+choices.map(key=>workCapability(key)).join('')+'</div>':
+ const choices=guideAvailability(g).preferred.slice(0,2)
+ return `<div class="workDesk"><div class="line wrap"><strong>这一步可以用</strong>${link('关系图','net','layers')}${link('全部专项','workMenu','search')}</div>
+   ${choices.length?'<div class="workChips">'+choices.map(key=>guideLocalChoice(key,g)).join('')+'</div>':
    '<p class="muted slim">按当前行动继续处理，无须额外开启练习或重复建任务。</p>'}
    ${latest?`<div class="workRecent">${item(latest.transfer.title,short(latest.transfer.text,59),'workView:'+latest.transfer.id,'log','sea')}
     ${link('本次行动的回传记录 · '+list.length,'workHistory')}</div>`:''}</div>`
@@ -251,12 +251,13 @@ function workView(id){
    candidate?btn(proposed?'核对前提与核查动作':'核对并调整第一步','workEdit:'+r.id,'primary gap'):
    r.next&&!workFinished(r)&&['blocked','next'].includes(g.status)&&!g.hold&&!activeHelp(g)&&allowedToAct(g)&&!v2Blocked(g)?
     btn('带入下一次行动草稿','workNew:'+r.id,'soft gap'):''
- show(r.title,before+action+follow+
+ show(r.title,before+action+follow+guideReceiptSlot(g,r)+
    `<p class="muted gap">${proposed?'保存前提不会把它标为已满足。':'带回的内容已保留，行动结果由你确认。'}</p>
    <div class="line wrap gap"><h3>带着结果继续</h3>${link('交给其他专项','workMenu:'+r.id)}</div>
    <div class="workChips">${others.map(key=>workCapability(key,r.id)).join('')}</div>
    <div class="ctas">${link('再打开这一项','handoff:'+r.operation+(r.source?'@'+r.source:''))}
    ${link('回传记录','workHistory')}${unmet(g)?link('核查原前提','preflight'):''}${link('回到原行动','tab:today')}</div>`)
+ if(typeof guideTick==='function')guideTick(g)
 }
 let workDraft=null
 function workDispatch(cmd,k){

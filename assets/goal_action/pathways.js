@@ -635,7 +635,13 @@ const goalPathways=(()=>{
   if(!workExact(o))return false
   return workStage(g).ops.some(k=>k===workOpKey(o)||k===o.id+'.work')
  }
- return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o)),relation,continueApplied,recommendationAllowed,describe:key=>lookup.get(key)||null,operations:()=>opList.map(o=>({...o}))}
+ // Build once per ranking. Local operations use the same preconditions as
+ // their actual preview and apply pages, even if the model suggests otherwise.
+ function localBlocker(g){
+  const gate=guard(g)
+  return o=>gate?.label||blocked(g,o)?.[0]||''
+ }
+ return {entry,dispatch,targets:()=>opList.filter(o=>o.id<64&&workExact(o)),relation,continueApplied,recommendationAllowed,localBlocker,describe:key=>lookup.get(key)||null,operations:()=>opList.map(o=>({...o}))}
 })()
 function pathDispatch(cmd,key){return goalPathways.dispatch(cmd,key)}
 function pathTools(g){return goalPathways.entry(g)}

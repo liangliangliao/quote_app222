@@ -61,6 +61,9 @@ def run(p):
     # All drawer/discovery entries have real task links, including the old placeholders.
     checked=js("""() => {
       const g=goal(), before=JSON.stringify(g),ops=[]
+      const send=doWork
+      let actual
+      doWork=async key=>{actual=key}
       for(let i=1;i<=63;i++){
         route('module:'+(i-1))
         if(!D.querySelector('[data-go="'+workCmd(i)+'"]'))throw Error('no primary task '+i)
@@ -69,19 +72,23 @@ def run(p):
         route('pathV2:m'+i)
         const keys=[...D.querySelectorAll('[data-go^="pathV2:'+i+'."]')].map(el=>el.dataset.go)
         for(const key of keys){
+          actual=null
           route(key)
+          if(actual)ops.push([key,'handoff:'+actual])
           if(D.querySelector('[data-go^="original:"]'))throw Error('homepage '+key)
           const task=D.querySelector('.sheetBody .tile[data-go^="handoff:"]')
           if(task)ops.push([key,task.dataset.go])
           close()
         }
       }
+      doWork=send
       if(JSON.stringify(g)!==before) throw Error('opening changed the action')
       return ops
     }""")
     # Discover the actual catalog rather than assuming a count of operation labels.
     import re,json
     content = Path('assets/goal_action/pathways.js').read_text()
+    content=content.split(' const receivers={',1)[0]
     host_ops=[f'{id}.{i+1}' for id,row in re.findall(r'(?m)^\s+(\d+):(\[.*\]),?$',content)
               for i,(_,_,mode,*_) in enumerate(json.loads(row)[3]) if mode=='host']
     for op in host_ops:

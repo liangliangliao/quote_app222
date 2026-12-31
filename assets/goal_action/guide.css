@@ -1,0 +1,32 @@
+.guidePanel,.guideStart,.guideChoice,.guideOpt,.guideFirst,.guideInline{min-width:0;overflow-wrap:anywhere}
+.guidePanel{margin-top:14px;padding:18px 19px;border:1px solid #d0e4ec;border-radius:19px;background:linear-gradient(165deg,#f2fbfa,#fff 220px);color:#1a3542}
+.guidePanel.off{padding:15px 18px}
+.guidePanel h2{font-size:1.03rem;display:flex;align-items:center;gap:8px;font-weight:720;line-height:1.45}
+.guidePanel h2:before{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:#167e74;box-shadow:0 0 0 4px #d6f3ec;margin:0 3px}
+.guidePanel p,.guideChoice p{font-size:.95rem;margin:7px 0;color:#304860;line-height:1.65}
+.guidePanel.off>p,.guidePanel small,.guideChoice small,.guideOpt small{font-size:.86rem;color:#536b80;display:block;line-height:1.6}
+.guidePanel .guideDecision{font-weight:600;color:#153e48;margin:9px 0 6px}
+.guideChoice{padding:15px 0 6px;margin-top:13px;border-top:1px solid #dce8ed}
+.guideChoice .line{justify-content:flex-start;align-items:baseline;gap:7px}
+.guideChoice .line strong{color:#172f49;font-size:1rem}
+.guideChoice .btn,.guidePanel .btn,.guideStart .btn{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.45;padding:10px 14px}
+.guideChoice .btn.soft{background:#e5f1ff;border:1px solid #c6def6}
+.guideBody{margin-top:10px}
+.guideCompare,.guideClarify,.guideFirst{margin-top:10px;padding:12px 14px;background:#f2f6fb;border-radius:12px}
+.guideCompare strong{color:#3b5681;font-size:.92rem}
+.guideCompare p{font-size:.91rem}
+.guideClarify{background:#fef4df}
+.guideNote{color:#446279;border-left:3px solid #93c5c5;margin:12px 0 0;padding-left:10px;font-size:.88rem}
+.guideBody>.text{margin-top:6px}
+.guideForecast{margin:12px 0 6px;border-top:1px dashed #cfdae9;padding:11px 0 0}
+.guideForecast>summary,.guideChoice summary{cursor:pointer;min-height:32px;font-size:.91rem;font-weight:600;color:#2b589a}
+.guideButtons,.guideStart{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin-top:11px}
+.guideStart{margin:13px 0 17px}
+.guideButtons .text:last-child:not(:only-child){margin-left:auto}
+.guideOpt{display:flex;align-items:flex-start;gap:10px;margin-top:18px;padding:14px;border:1px solid #d5e6ea;border-radius:13px;background:#f4fbfb}
+.guideOpt input{width:19px;height:19px;flex:none;margin-top:3px}
+.guideInline{margin:10px 0}
+#receiptGuide .guidePanel{margin:12px 0}
+@media(max-width:500px){.guidePanel,.guidePanel.off{padding:14px}.guidePanel .text,.guideChoice .text{font-size:.87rem;white-space:normal;text-align:left}.guideCompare{padding:11px}.guideButtons{gap:5px 10px}.guidePanel .line.wrap{gap:8px}.guideChoice .line strong{flex:1 1 150px}.guidePanel p,.guideChoice p{font-size:.93rem}}
+
+#dlg .tag,.guidePanel .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere}

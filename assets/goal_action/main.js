@@ -50,6 +50,7 @@ setInterval(()=>document.querySelectorAll('.timecode').forEach(el=>el.textConten
 const tabs=[['today','今日行动','today'],['goals','我的目标','target'],['log','复盘成长','log'],['tools','行动地图','route']]
 function switcher(g){return `<button class="goalSwitch" type="button" data-go="switch" aria-label="切换目标，${esc(g.title)}">${icon('flag',17)}<span>${esc(g.title)}</span>${g.demo?'<small>示例</small>':''}${icon('down',15)}</button>`}
 function draw(){
+ if(booted&&embedded)guideCleanup()
  if(db.welcome){
   $('#bar').innerHTML='<div class="top-inner"><strong>知行</strong></div>'
   app.innerHTML=welcomePage()
@@ -58,7 +59,7 @@ function draw(){
  }
  let g=goal(),dt=new Date(),dy=(dt.getMonth()+1)+'月'+dt.getDate()+'日　星期'+'日一二三四五六'[dt.getDay()]
  $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
- app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?home(g)+'<div id="guidePanel">'+guidePanel(g)+'</div>'+launchers(g)+extraSupport(g):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
+ app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?home(g)+launchers(g)+extraSupport(g):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
  $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="index">${icon('layers',16)}原有 63 个入口的去向</button>`
  if(typeof workRestore==='function'&&tab==='today')workRestore(g)
  persistence();if(tab==='tools'&&subtab==='index')filterList();if(tab==='today')guideTick(g)
@@ -73,7 +74,7 @@ function home(g){
  const h=activeHelp(g)
  return `${h?helpHero(g,h):slotHero(g)||statusHero(g)||`<section class="hero">${switcher(g)}<h1>${esc(title)}</h1><div class="meta">${meta}</div>${first?`<div class="hin">${s==='active'?'先做这一步　':''}${esc(first)}</div>`:''}<div class="ctas">${buttons}</div></section>
  `}
- ${stageBar(g)}${actionDesk(g)}${contextualNext(g)}${todayAssist(g)}${remainingLine(g)}${followPanel(g)}
+ ${stageBar(g)}<div id="guidePanel">${guidePanel(g)}</div>${actionDesk(g)}${contextualNext(g)}${todayAssist(g)}${remainingLine(g)}${followPanel(g)}
  ${x&&!isClosed(g)&&!h?`<div class="line gap hint wrap"><div><strong>这次要验证的改变</strong>${esc(x.change)}</div>${btn('记录效果','effect:'+x.id,'min')}</div>`:''}
  <div class="columns"><section class="panel"><div class="line panelTop"><h2>目标路线</h2>${link('查看完整计划','detail')}</div>
  <div class="line"><div class="goal-name">${esc(g.title)}</div><div class="progress"><b>${counts(g)}</b> / ${g.steps.length} 阶段</div></div>${progress(g)}${road(g,true)}</section>
@@ -130,8 +131,9 @@ function routeList(mode,policy,routeBridge){
  pending.routeBridge=routeBridge
  pending.routes=frameChoices(a,pending.policy)
  show('为自己选一条路',`<div class="row wrap">${small(pending.policy?'根据你的取舍':'候选计划','gray')}<small>本地路线 · 可修改</small></div><h3 class="gap">${esc(a.title)}</h3>${currentLimit(pending)}${pending.policy?.cost?`<p class="slim">暂缓想保护的事 · ${esc(pending.policy.cost)}</p>`:""}<p class="muted slim">${a.why?'我的考虑 · '+esc(a.why):'点开一条路线，再按自己的情况调整。'}</p><div class="gap"></div>
+ ${mode==='new'&&embedded?'<div class="guideStart">'+btn('请 AI 比较做法，拟定计划','newAI','primary','bulb')+link('查看功能关系图','net','layers')+'</div><h3>或先选一条本地路线</h3>':''}
  ${pending.routes.map((p,i)=>`<button class="tile choice" data-go="route:${i}"><div class="line"><strong>${esc(p.name)}</strong>${a.route===p.name?small('当前'):'<span class="text">查看计划</span>'}</div><p>${esc(p.why)}</p><p><b>代价　</b>${esc(p.cost)}</p><p><b>先做　</b>${esc(p.first)}</p></button>`).join('')}
- <div class="ctas">${mode==='new'?btn('请 AI 制定详细计划','newAI','soft','bulb'):''}${btn('自己写路线','route:custom','soft','pen') }${mode==='new'?link('返回修改目标','backNew'):link('请 AI 制定详细计划','ask')}</div>`)
+ <div class="ctas">${mode==='new'&&!embedded?btn('请 AI 制定详细计划','newAI','soft','bulb'):''}${btn('自己写路线','route:custom','soft','pen') }${mode==='new'?link('返回修改目标','backNew'):link('请 AI 制定详细计划','ask')}</div>`)
 }
 function actFields(a,full=true){
  return `${field('an','下一次要做的事',a.name,'写一个具体动作，如打开岗位页')}
@@ -164,6 +166,7 @@ function draftPlan(j){
  <p class="muted slim">${fresh?'先从第一个阶段开始。':'切换路线后重新核实阶段，原记录保留。仅编辑原计划时可沿用已完成阶段。'}</p>
  ${edit?'<label><input id="inherit" type="checkbox" checked> 内容与对象未变，保留同名阶段进度</label>':''}
  <div class="sep"></div><h3>当前行动</h3>${actFields(act)}
+ ${fresh&&embedded?'<label class="guideOpt"><input type="checkbox" id="startGuide"><span>保存后开启 AI 全程引路<small>每次进展有变化时重新比较做法。发送前先看授权范围。</small></span></label>':''}
  <p class="muted gap">保存后可在今日行动开启本目标的系统提醒。</p>`,fresh?'确认计划':'确认新计划','adopt',edit?'取消':'重新选路',edit?'close':'reroute')
 }
 function adopt(){
@@ -189,8 +192,10 @@ function adopt(){
  delete g.help;delete g.remaining;delete g.hold;g.act=a;g.status='active';g.policy=pending.policy||null;pendingPlan(g)
  if(fresh&&pending.source)sourceBound(g,pending.source)
  log(fresh?'选择路线':'调整路线',name,steps.join(' · ')+'\n先做 · '+a.name)
- if(fresh&&pending.entryChoice&&goalPathways.describe(pending.entryChoice))initialGuideChoices.set(g.id,{id:pending.entryChoice,scope:aiOperationScope(g)})
+ const enable=fresh&&embedded&&$('#startGuide')?.checked
+ if(fresh&&pending.entryChoice&&guideDescribe(pending.entryChoice))initialGuideChoices.set(g.id,{id:pending.entryChoice,scope:aiOperationScope(g)})
  pending={};finish(fresh?'目标已建立，行动由你开始':'已更新计划，原记录已保留','today')
+ if(enable)guideEnable().catch(handleError)
 }
 function detail(){
  let g=goal()
@@ -455,6 +460,8 @@ document.addEventListener('change',e=>{if(e.target.id==='conditionState'){
 }})
 function route(str){
  let [cmd,k]=str.split(':'),g=goal(),a=g.act
+ if(typeof networkDispatch==='function'&&networkDispatch(cmd,k))return
+ if(typeof guideDispatch==='function'&&guideDispatch(cmd,k))return
  if(typeof workDispatch==='function'&&workDispatch(cmd,k))return
  if(cmd==='flow')return flowDispatch(k)
  if(v2Blocked(g)&&['start','live','clock','editAct','guide','retry','mark','nextAct','forstage','changePlan','saveAction','plan','applyEx','practice','forecast','ask','block','result','record'].includes(cmd))return route('flow:slot')
@@ -483,7 +490,7 @@ function route(str){
   break
  case 'switch':show('切换目标',db.goals.map(h=>item(h.title,(h.demo?'示例 · ':'')+label(h),'pick:'+h.id,'flag',h.id===db.id?'':'sea','tile',h.id===db.id?small('当前'):'' )).join('')+`<div class="ctas">${btn('新建目标','new','soft','plus')}${link('管理目标','tab:goals')}</div>`);break
  case 'edit':createGoal(true);break
- case 'choose':if(!v('gt'))return fail('请先写一句目标。');pending={title:v('gt'),standard:v('gs'),why:v('gw'),source:pending.source};{let r=v('newBound');routeList('new',r?asPolicy(r,'verify',49):null,r?{ids:[49,48],kind:'plan',label:'核实必要条件'}:null);if(embedded)askOptions('new')}break
+ case 'choose':if(!v('gt'))return fail('请先写一句目标。');pending={title:v('gt'),standard:v('gs'),why:v('gw'),source:pending.source};{let r=v('newBound');routeList('new',r?asPolicy(r,'verify',49):null,r?{ids:[49,48],kind:'plan',label:'核实必要条件'}:null)}break
  case 'updateGoal':if(!v('gt')||!v('gs'))return fail('请填写目标和达成标准。');if(!isClosed(g)){log('更新目标',v('gt'),'原标准 · '+g.standard+'\n新标准 · '+v('gs'));g.title=v('gt');g.standard=v('gs');g.why=v('gw');finish('已保存目标')}else fail('请先重新打开目标，再修改标准。');break
  case 'plan':routeList('switch');break
  case 'reroute':routeList(pending.mode,pending.policy,pending.routeBridge);break
