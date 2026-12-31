@@ -47,3 +47,37 @@ check(g,'window',['37.tree','49.2'])
 assert.equal(workStage(g).cmd,'flow:slot')
 console.log('PASS state-driven exact capability recommendations, native receipt routing, closed windows, waiting and no redundant exercises')
 `)
+
+// Embedded WebView: tapping an exact catalogue operation reaches the existing
+// native work port without displaying a duplicate JavaScript practice form.
+const vm=require('node:vm'),assert=require('node:assert/strict')
+const asset=x=>fs.readFileSync('assets/goal_action/'+x,'utf8')
+const source=Array.from(asset('index.html').matchAll(/<script src="([^"]+)"/g),m=>asset(m[1])).join('\n')
+const calls=[], fields={}, stub={addEventListener(){},querySelector(){return {focus(){}}},style:{},showModal(){},close(){},scrollIntoView(){}}
+const env={document:{querySelector:s=>fields[s]||stub,addEventListener(){}},fields,stub,calls,assert,console,GoalHost:{postMessage(m){calls.push(JSON.parse(m))}},setInterval(){},setTimeout(){},clearTimeout(){}}
+vm.runInNewContext(source+`
+let g=seed();g.demo=false;g.status='active';g.act.date=day(2);g.act.fixed=false;g.act.need='';g.act.checked=true
+db.goals=[g];db.id=g.id
+const before=JSON.stringify(g)
+route('pathV2:36.2')
+const call=calls.find(x=>x.cmd==='work')
+assert.ok(call)
+assert.equal(call.operation,'36.2')
+assert.equal(call.goal,g.id)
+assert.equal(call.action,g.act.id)
+assert.equal(call.module,36)
+assert.equal(JSON.stringify(g),before)
+console.log('PASS actual WebView request to existing concept practice specialist port; no duplicate plan or write')
+const exact=goalPathways.targets()
+assert.equal(exact.length,81)
+const selected=[]
+doWork=async key=>{selected.push(key)}
+db.use=true
+for(const op of exact){
+ const old=selected.length
+ pathDispatch('pathV2',op.key)
+ assert.equal(selected.length,old+1,op.key+' should enter original specialist directly')
+ assert.equal(selected.at(-1),workOpKey(op))
+}
+console.log('PASS exact dispatch for all 81 existing specialist routes (native writes not simulated)')
+`,env)
