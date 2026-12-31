@@ -5,7 +5,9 @@ import 'belief_models.dart';
 import 'belief_seed.dart';
 
 class BeliefDao {
-  Future<Database> _db() => AppDatabase.instance();
+  BeliefDao({this.database});
+  final Database? database;
+  Future<Database> _db() async => database ?? await AppDatabase.instance();
 
   Future<void> ensureTables() async {
     final db = await _db();

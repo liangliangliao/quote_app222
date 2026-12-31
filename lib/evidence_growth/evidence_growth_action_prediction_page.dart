@@ -19,10 +19,13 @@ class EvidenceGrowthActionPredictionPage extends StatefulWidget {
     super.key,
     required this.dao,
     this.journey,
+    this.initialAction = "",
+    this.initialNotes = "",
   });
 
   final EvidenceGrowthDao dao;
   final GrowthJourney? journey;
+  final String initialAction, initialNotes;
 
   @override
   State<EvidenceGrowthActionPredictionPage> createState() =>
@@ -75,7 +78,11 @@ class _EvidenceGrowthActionPredictionPageState
 
   void _prefill() {
     final j = widget.journey;
-    if (j == null) return;
+    if (j == null) {
+      plan.text = widget.initialAction;
+      notes.text = widget.initialNotes;
+      return;
+    }
     final actionApps = growthRows(j.data['knowledge_applications'])
         .where((a) => a['stage'] == 'ACTION' && a['state'] != 'WITHDRAWN')
         .toList();
@@ -3205,6 +3212,14 @@ class _EvidenceGrowthActionPredictionPageState
             _reportCard(),
             _outcomeCard(),
             _improvementCard(),
+            if (widget.initialAction.isNotEmpty && result['plan'] == widget.initialAction)
+              for (final change in growthStrings(growthMap(result['improvement_scenario'])['changes']).take(3))
+                ListTile(
+                  leading: const Icon(Icons.playlist_add_check_circle_outlined),
+                  title: Text(change),
+                  subtitle: const Text('带回知行，预览一个改变实验'),
+                  onTap: busy ? null : () => Navigator.of(context).pop(change),
+                ),
             ExpansionTile(title: const Text('全部诊断证据与模型明细'), children: [
               _summaryCard(), _factorDetails(), _secondaryDetails(),
             ]),

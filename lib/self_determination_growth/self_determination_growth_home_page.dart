@@ -206,7 +206,7 @@ class _SelfDeterminationGrowthHomePageState extends State<SelfDeterminationGrowt
 
   Widget _needsPage() => _scroll([
         _section('每日心理需要打分', '拖动 9 个问题，系统会合成自主、胜任、关系三大心理需要。'),
-        for (var i = 0; i < _needQuestions.length; i++) _slider(i, _needQuestions[i]),
+        for (var i = 0; i < sdgNeedQuestions.length; i++) _slider(i, sdgNeedQuestions[i]),
         _section('需要受挫诊断', '当前最低需要：${_snapshot.lowestNeed}。这说明行动困难未必是意志力问题，可能是目标未内化、任务过难或关系受挫。'),
         _miniTrend(),
       ]);
@@ -309,7 +309,7 @@ class _SelfDeterminationGrowthHomePageState extends State<SelfDeterminationGrowt
       };
 }
 
-const _needQuestions = <String>[
+const sdgNeedQuestions = <String>[
   '今天我做的事情有多少是我真正愿意做的？',
   '今天我是否知道自己为什么要做这些事？',
   '今天我是否感到被迫、被催促或被外界控制？',

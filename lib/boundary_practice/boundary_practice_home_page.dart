@@ -7,6 +7,15 @@ import 'boundary_practice_prompt_config.dart';
 
 /// Boundary Practice is intentionally implemented as an isolated product module.
 /// It does not reuse state, DAOs, or flows from existing growth modules.
+const boundaryPracticeResponses = <String, String>{
+      '质疑你': '我理解你有不同看法，但我的决定没有改变。',
+      '生气': '我愿意在彼此尊重时继续谈，现在我们先暂停。',
+      '说你自私': '这不是不在乎你，而是我需要保护自己的边界。',
+      '讨价还价': '我不会继续协商这个底线。',
+      '冷处理': '我会给你时间消化，但我不会因为沉默撤回边界。',
+      '继续越界': '我已经说明边界了，现在我会执行刚才说过的行动。',
+    };
+
 class BoundaryPracticeHomePage extends StatefulWidget {
   const BoundaryPracticeHomePage({super.key});
 
@@ -782,14 +791,7 @@ class _BoundaryPracticeHomePageState extends State<BoundaryPracticeHomePage> {
       ]);
 
   Widget _reactionTrainer() {
-    final responses = <String, String>{
-      '质疑你': '我理解你有不同看法，但我的决定没有改变。',
-      '生气': '我愿意在彼此尊重时继续谈，现在我们先暂停。',
-      '说你自私': '这不是不在乎你，而是我需要保护自己的边界。',
-      '讨价还价': '我不会继续协商这个底线。',
-      '冷处理': '我会给你时间消化，但我不会因为沉默撤回边界。',
-      '继续越界': '我已经说明边界了，现在我会执行刚才说过的行动。',
-    };
+    const responses = boundaryPracticeResponses;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, children: responses.keys.map((k) => ChoiceChip(label: Text(k), selected: _selectedReaction == k, onSelected: (_) => setState(() => _selectedReaction = k))).toList()),
       const SizedBox(height: 8),

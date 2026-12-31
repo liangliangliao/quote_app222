@@ -6,8 +6,11 @@ import '../data/db.dart';
 import 'cognitive_consistency_models.dart';
 
 class CognitiveConsistencyDao {
+  CognitiveConsistencyDao({Database? database}) : _database = database;
+  final Database? _database;
+
   Future<Database> get _db async {
-    final db = await AppDatabase.instance();
+    final db = _database ?? await AppDatabase.instance();
     await ensureTables(db);
     return db;
   }

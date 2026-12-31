@@ -16,6 +16,10 @@ class RealisticPositivityOsAiService {
   final UnifiedAiService _ai = UnifiedAiService();
   final RealisticPositivityOsPromptConfig _promptConfig = RealisticPositivityOsPromptConfig();
 
+  /// Same offline path as generate, without loading AI preferences or sending text.
+  RpoPracticeRecord analyzeLocal(String input) =>
+      _localGenerate(input, _normalizeScene(_detectScene(input)), profile: const RpoProfile());
+
   Future<RpoAiResult> generate({
     required String userInput,
     required String sceneType,

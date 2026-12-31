@@ -14,7 +14,8 @@ class ScaleResultPage extends StatefulWidget {
   final double totalScore;
   final String level;
   final String reportText;
-  const ScaleResultPage({super.key, required this.scaleId, required this.userId, required this.scaleName, required this.totalScore, required this.level, required this.reportText});
+  final bool fromJourney;
+  const ScaleResultPage({super.key, this.fromJourney = false, required this.scaleId, required this.userId, required this.scaleName, required this.totalScore, required this.level, required this.reportText});
 
   @override
   State<ScaleResultPage> createState() => _ScaleResultPageState();
@@ -91,11 +92,15 @@ class _ScaleResultPageState extends State<ScaleResultPage> {
                 ),
                 ElevatedButton(
                   onPressed: () {
+                    if (widget.fromJourney) {
+                      Navigator.of(context).pop();
+                      return;
+                    }
                     // 返回首页：直接跳转到底部导航的"发现之旅" Tab (index=2)
                     SimpleBus.navIndex.value = 2;
                     Navigator.of(context).popUntil((route) => route.isFirst);
                   },
-                  child: const Text('返回首页'),
+                  child: Text(widget.fromJourney ? '返回本次行动' : '返回首页'),
                 ),
               ],
             ),

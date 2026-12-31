@@ -63,6 +63,41 @@ import '../failure_module/tal/tal_failure_change.dart';
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({super.key});
 
+  static Future<bool> unlockDiary(BuildContext context) async {
+    try {
+      final db = await AppDatabase.instance();
+      final rows = await db.rawQuery("SELECT diary_pin FROM configs WHERE diary_pin IS NOT NULL AND diary_pin != '' ORDER BY id DESC LIMIT 1");
+      if (rows.isEmpty) return true;
+      final pin = (rows.first['diary_pin'] ?? '').toString();
+      if (pin.isEmpty) return true;
+
+      if (!context.mounted) return false;
+      String input = '';
+      final ok = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('输入日记 PIN'),
+          content: TextField(
+            onChanged: (value) => input = value,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            decoration: const InputDecoration(border: OutlineInputBorder(), hintText: '4位数字'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, input.trim() == pin), child: const Text('确定')),
+          ],
+        ),
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
 }
@@ -2451,46 +2486,12 @@ Widget _buildEmotionPieChart() {
   }
 
 
-  Future<bool> _guardDiaryFromDiscover() async {
-    try {
-      final db = await AppDatabase.instance();
-      final rows = await db.rawQuery("SELECT diary_pin FROM configs WHERE diary_pin IS NOT NULL AND diary_pin != '' ORDER BY id DESC LIMIT 1");
-      if (rows.isEmpty) return true;
-      final pin = (rows.first['diary_pin'] ?? '').toString();
-      if (pin.isEmpty) return true;
-
-      final ctrl = TextEditingController();
-      final ok = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          title: const Text('输入日记 PIN'),
-          content: TextField(
-            controller: ctrl,
-            obscureText: true,
-            keyboardType: TextInputType.number,
-            maxLength: 4,
-            decoration: const InputDecoration(border: OutlineInputBorder(), hintText: '4位数字'),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == pin), child: const Text('确定')),
-          ],
-        ),
-      );
-      ctrl.dispose();
-      return ok == true;
-    } catch (_) {
-      return true;
-    }
-  }
-
   Future<void> _openDiaryFromDiscover() async {
-    final ok = await _guardDiaryFromDiscover();
+    final ok = await DiscoverPage.unlockDiary(context);
     if (!ok || !mounted) return;
     try { await DiaryDao().ensureSchema(); } catch (_) {}
     if (!mounted) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DiaryNotebookListPage(
           key: ValueKey('discover_diary_${DateTime.now().microsecondsSinceEpoch}'),
@@ -5094,12 +5095,14 @@ class VisionFocusSessionPage extends StatefulWidget {
   final String sessionId;
   final String taskTitle;
   final int plannedMinutes;
+  final String? linkedGoal;
 
   const VisionFocusSessionPage({
     super.key,
     required this.sessionId,
     required this.taskTitle,
     required this.plannedMinutes,
+    this.linkedGoal,
   });
 
   @override
@@ -5166,11 +5169,17 @@ class _VisionFocusSessionPageState extends State<VisionFocusSessionPage> with Wi
     _runState = (session?['state'] ?? 'running').toString();
     if (_runState.isEmpty) _runState = 'running';
 
-    // 读取当前愿景/WOOP（用于页面展示 & 结束时写入关联字段）
-    final goal = await vDao.loadGoal();
-    final woop = await vDao.loadWoop();
-    _goalTitle = (goal?['title'] ?? '').toString();
-    _woopWish = (woop?['wish'] ?? '').toString();
+    // A session from 知行 must not be attributed to an unrelated vision.
+    if (widget.linkedGoal != null) {
+      _goalTitle = widget.linkedGoal!;
+      _woopWish = '';
+    } else {
+      // 读取当前愿景/WOOP（用于页面展示 & 结束时写入关联字段）
+      final goal = await vDao.loadGoal();
+      final woop = await vDao.loadWoop();
+      _goalTitle = (goal?['title'] ?? '').toString();
+      _woopWish = (woop?['wish'] ?? '').toString();
+    }
 
     if (!mounted) return;
     setState(() => _loaded = true);

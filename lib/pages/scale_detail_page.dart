@@ -10,7 +10,8 @@ import 'scale_answer_page.dart';
 class ScaleDetailPage extends StatefulWidget {
   final Map<String, dynamic> scale;
   final String userId;
-  const ScaleDetailPage({super.key, required this.scale, required this.userId});
+  final bool fromJourney;
+  const ScaleDetailPage({super.key, this.fromJourney = false, required this.scale, required this.userId});
 
   @override
   State<ScaleDetailPage> createState() => _ScaleDetailPageState();
@@ -98,18 +99,20 @@ class _ScaleDetailPageState extends State<ScaleDetailPage> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: () {
+                      onPressed: () async {
                         final scaleId = scale['id'] as int?;
                         if (scaleId != null) {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
+                          final finished = await Navigator.of(context).push<bool>(
+                            MaterialPageRoute<bool>(
                               builder: (_) => ScaleAnswerPage(
                                 scaleId: scaleId,
                                 scaleName: name,
                                 userId: widget.userId,
+                                fromJourney: widget.fromJourney,
                               ),
                             ),
                           );
+                          if (finished == true && widget.fromJourney && context.mounted) Navigator.pop(context);
                         }
                       },
                       child: const Text('开始答题'),

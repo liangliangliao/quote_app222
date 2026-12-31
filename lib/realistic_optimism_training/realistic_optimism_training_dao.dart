@@ -6,7 +6,10 @@ import '../data/db.dart';
 import 'realistic_optimism_training_models.dart';
 
 class RealisticOptimismTrainingDao {
-  Future<Database> _db() => AppDatabase.instance();
+  RealisticOptimismTrainingDao({Database? database}) : _database = database;
+  final Database? _database;
+
+  Future<Database> _db() => _database == null ? AppDatabase.instance() : Future.value(_database);
 
   Future<void> _tryAddColumn(Database db, String table, String columnSql) async {
     try {

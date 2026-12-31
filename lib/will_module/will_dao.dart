@@ -4,7 +4,10 @@ import 'package:sqflite/sqflite.dart';
 import 'will_models.dart';
 
 class WillDao {
-  Future<Database> _db() => AppDatabase.instance();
+  WillDao({Database? database}) : _database = database;
+  final Database? _database;
+
+  Future<Database> _db() => _database == null ? AppDatabase.instance() : Future.value(_database);
 
   Future<void> ensureTables() async {
     final db = await _db();
@@ -104,6 +107,26 @@ class WillDao {
       thenText: (row['then_text'] ?? '').toString(),
       updatedAtMs: (row['updated_at_ms'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// A task title is unique. Never replace the user's plan for this training.
+  Future<int> addPlanIfVacant({required String taskTitle, required String ifText,
+      required String thenText}) async {
+    await ensureTables();
+    final db = await _db();
+    return db.transaction((tx) async {
+      final old = await tx.query('will_if_then_plan',
+          where: 'task_title = ?', whereArgs: [taskTitle], limit: 1);
+      if (old.isNotEmpty) {
+        final current = old.first;
+        if (current['if_text'] == ifText && current['then_text'] == thenText) return current['id'] as int;
+        throw StateError('这项训练已有预案，未覆盖。可以仅带回知行，或换一项训练。');
+      }
+      return tx.insert('will_if_then_plan', {
+        'task_title': taskTitle, 'if_text': ifText, 'then_text': thenText,
+        'updated_at_ms': DateTime.now().millisecondsSinceEpoch,
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+    });
   }
 
   Future<void> savePlan({

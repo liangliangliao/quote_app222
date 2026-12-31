@@ -286,6 +286,22 @@ class RealisticOptimismTrainingAiService {
     return null;
   }
 
+  /// Keep the person's original forecast separate from the as yet unknown result.
+  RealisticOptimismTrainingRecord localPrediction({
+    required String task, required String forecast, required double pain, required String recovery,
+  }) {
+    final draft = _fallback(userInput: '$task。$forecast。$recovery',
+        scene: 'failure_immunity', modelLabel: '本地策略');
+    if (draft.intensityLevel == 'L3' || draft.intensityLevel == 'L4') return draft;
+    return RealisticOptimismTrainingRecord.fromJson({
+      ...draft.payload,
+      'failure_immunity': {
+        'worst_case_prediction': forecast, 'predicted_pain': pain,
+        'predicted_recovery': recovery,
+      },
+    });
+  }
+
   RealisticOptimismTrainingRecord _fallback({required String userInput, required String scene, required String modelLabel}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final text = userInput.trim().isEmpty ? '今天发生了一件让我不舒服的事，我想重新看清它。' : userInput.trim();

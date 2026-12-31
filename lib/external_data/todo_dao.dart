@@ -362,8 +362,9 @@ class TodoDao {
     String backgroundMode = 'color',
     String backgroundAsset = '',
     String backgroundLocalPath = '',
+    DatabaseExecutor? executor,
   }) async {
-    final db = await _db;
+    final db = executor ?? await _db;
     final id = newLocalId('todo_list');
     await db.insert('ms_todo_lists', {
       'list_id': id,
@@ -726,8 +727,9 @@ class TodoDao {
     String recurrenceJson = '',
     String categoriesJson = '',
     bool isMyDay = false,
+    DatabaseExecutor? executor,
   }) async {
-    final db = await _db;
+    final db = executor ?? await _db;
     final id = newLocalId('todo_task');
     final now = DateTime.now().toUtc().toIso8601String();
     await db.insert('ms_todo_tasks', {
@@ -1346,8 +1348,9 @@ class TodoDao {
     required String title,
     bool isChecked = false,
     String localStatus = 'pending_update',
+    DatabaseExecutor? executor,
   }) async {
-    final db = await _db;
+    final db = executor ?? await _db;
     final id = childId.trim().isEmpty ? newLocalId('todo_step') : childId.trim();
     final oldRows = childId.trim().isEmpty
         ? <Map<String, Object?>>[]

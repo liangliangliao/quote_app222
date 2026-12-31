@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:sqflite/sqflite.dart';
+
 import '../data/kv_dao.dart';
 
 class NewTabletsDao {
@@ -13,6 +15,21 @@ class NewTabletsDao {
   static const String _practiceKey = '${_prefix}practice_records';
 
   final KeyValueDao _kv = KeyValueDao();
+
+  /// Append one approved standard without replacing the other native entries.
+  static Future<void> appendStandard(Database db, NewTablet item) {
+    return db.transaction((tx) async {
+      final rows = await tx.query('notify_config', columns: ['value'],
+          where: 'key = ?', whereArgs: [_newKey], limit: 1);
+      final raw = rows.isEmpty ? '[]' : rows.first['value'].toString();
+      final items = jsonDecode(raw);
+      if (items is! List) throw StateError('原有新榜数据格式异常，未更改内容');
+      if (items.any((e) => e is Map && e['value'] == item.value && e['proof'] == item.proof)) return;
+      await tx.insert('notify_config', {
+        'key': _newKey, 'value': jsonEncode([item.toJson(), ...items]),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
 
   Future<List<OldTablet>> loadOldTablets() async => _decodeList(await _kv.getString(_oldKey), OldTablet.fromJson);
   Future<void> saveOldTablets(List<OldTablet> items) => _saveList(_oldKey, items.map((e) => e.toJson()).toList());

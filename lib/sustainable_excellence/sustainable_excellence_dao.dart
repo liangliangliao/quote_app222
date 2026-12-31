@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:sqflite/sqflite.dart';
+
 import '../data/kv_dao.dart';
 import 'sustainable_excellence_models.dart';
 
@@ -8,6 +10,33 @@ class SustainableExcellenceDao {
   static const String _legacyCasesKey = 'sustainable_excellence_cases_v1';
   static const String _reviewsKey = 'sustainable_excellence_reviews_v1';
   final KeyValueDao _kv = KeyValueDao();
+
+  /// Add a task and its case as one transaction, preserving unrelated entries.
+  Future<String> addGoalExperiment(Transaction tx, SustainableExcellenceCase item,
+      Future<({String listId, String taskId})> Function() create) async {
+    final rows = await tx.query('notify_config', columns: ['key', 'value'],
+        where: 'key IN (?,?)', whereArgs: [_casesKey, _legacyCasesKey]);
+    final byKey = {for (final r in rows) r['key']: r['value']?.toString()};
+    final current = byKey[_casesKey]?.trim();
+    final raw = current == null || current.isEmpty ? byKey[_legacyCasesKey] ?? '[]' : current;
+    final cases = jsonDecode(raw);
+    if (cases is! List) throw StateError('原有实验记录格式异常，未改写待办。');
+    for (final c in cases.whereType<Map>()) {
+      if (c['id'] != item.id) continue;
+      final task = c['linked_todo_task_id']?.toString() ?? '';
+      final existing = await tx.query('ms_todo_tasks', columns: ['task_id'],
+          where: 'task_id = ? AND local_deleted = 0', whereArgs: [task], limit: 1);
+      if (existing.isNotEmpty) return task;
+      throw StateError('该实验已关联过待办，请先核对此待办是否已同步或删除。');
+    }
+    final link = await create();
+    final linked = item.copyWith(sourceListId: link.listId, linkedTodoTaskId: link.taskId,
+        generatedTodoTaskIds: [link.taskId]);
+    await tx.insert('notify_config', {
+      'key': _casesKey, 'value': jsonEncode([...cases, linked.toJson()]),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return link.taskId;
+  }
 
   Future<List<SustainableExcellenceCase>> loadCases({bool includeArchived = false}) async {
     var raw = await _kv.getString(_casesKey);

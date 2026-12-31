@@ -5,6 +5,9 @@ import '../services/global_ai_settings.dart';
 import 'life_note_ai_service.dart';
 import 'life_note_models.dart';
 
+List<String> get lifeNoteEmotionOptions => _LifeNoteHomePageState._emotionOptions;
+List<String> get lifeNoteSceneOptions => _LifeNoteHomePageState._sceneOptions;
+
 class LifeNoteHomePage extends StatefulWidget {
   const LifeNoteHomePage({super.key});
 

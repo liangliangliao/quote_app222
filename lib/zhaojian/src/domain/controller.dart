@@ -24,6 +24,19 @@ class ZhaojianController extends ChangeNotifier {
   final Map<String, List<ZEntry>> _items = <String, List<ZEntry>>{};
   Map<String, String> _kv = <String, String>{};
   bool loaded = false;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  // Database writes may outlive a visit from 知行. Complete the operation
+  // and surface any persistence errors, but do not update a closed page.
+  void _notifyIfOpen() {
+    if (!_disposed) notifyListeners();
+  }
 
   /// 进行中的计划。
   int get activePlans =>
@@ -96,7 +109,7 @@ class ZhaojianController extends ChangeNotifier {
     }
     _kv = await dao.allKv();
     loaded = true;
-    notifyListeners();
+    _notifyIfOpen();
   }
 
   /// 封存一次预测。
@@ -212,21 +225,21 @@ class ZhaojianController extends ChangeNotifier {
     final ZEntry it = ZEntry(kind: kind, data: data);
     it.id = await dao.insertItem(it);
     _items.putIfAbsent(kind, () => <ZEntry>[]).add(it);
-    notifyListeners();
+    _notifyIfOpen();
     return it;
   }
 
   Future<void> saveItem(ZEntry it) async {
     it.updatedAt = DateTime.now();
     await dao.updateItem(it);
-    notifyListeners();
+    _notifyIfOpen();
   }
 
   Future<void> removeItem(ZEntry it) async {
     final int? id = it.id;
     if (id != null) await dao.deleteItem(id);
     _items[it.kind]?.remove(it);
-    notifyListeners();
+    _notifyIfOpen();
   }
 
   /// 某条主线被标注过的行为条数（行为记录、已开牌的决定、带主线标注的各类条目）。
@@ -314,7 +327,7 @@ class ZhaojianController extends ChangeNotifier {
   Future<void> setKv(String key, String value) async {
     _kv[key] = value;
     await dao.setKv(key, value);
-    notifyListeners();
+    _notifyIfOpen();
   }
 
   /// 给一个条目标注「它表达了（或背离了）哪条主线」，同步计入该假设的支持或反驳。
