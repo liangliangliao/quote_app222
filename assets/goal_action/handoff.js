@@ -25,32 +25,86 @@ const workEvents=g=>g.events.filter(e=>e.transfer&&e.rev===g.rev&&e.act===g.act.
 const workGet=id=>workEvents(goal()).find(e=>e.transfer.id===Number(id))
 const workCmd=(id,source)=>'handoff:'+workPrimary(id)+(source?'@'+source:'')
 const workLabel=(id,source)=>btn(esc(workTitles[id]),workCmd(id,source),'soft min')
-const workNext=(id,kind)=>{
- const map={16:[17,22],17:[35,22],37:[49,22],49:[22,53],22:[42,46],42:[35,48],35:[48,9],48:[9,8],8:[9,22],9:[58,22],51:[48,37],53:[46,22],38:[60],60:[22],13:[8,48],40:[41,42],43:[29,10],33:[47,22],1:[11,48],2:[3,22],3:[2,22],58:[22,42],46:[42,35]}
- const fallback={condition:[37,49],plan:[48,9],first:[9,22],fact:[42,46],cue:[8,9],review:[35,48],recovery:[29,48]}
- return [...new Set([...(map[id]||[]),inventory[id-1]?.to,...(fallback[kind]||[48,22])])].filter(k=>k>0&&k<=63&&k!==id).slice(0,3)
+// Orchestrate existing capabilities around the actual state of one action.
+// A healthy ready action must not be diverted into unrelated self-help.
+// Use exact native operations rather than a module name where a real port exists.
+const workOperationLabel=(key)=>({
+ '37.tree':'问题树 · 核实必要前提','49.2':'未来军师 · 检验关键假设',
+ '48.6':'目标导师 · 调整原路线','48.5':'目标导师 · 缩小当前第一步',
+ '51.3':'意志之镜 · 带回本人选择','11.work':'第二念 · 比较矛盾动机',
+ '9.2':'行动心理 · 核对或生成执行计划','8.work':'WOOP · 准备障碍预案',
+ '22.work':'行为观察 · 记录实际行为','42.2':'失败复盘 · 保存本次观察',
+ '35.1':'改变实验室 · 定位改变卡点','46.7':'证据成长 · 对照预期与证据',
+ '47.2':'信念导师 · 核查信念实验','25.work':'意志实验室 · 针对卡点训练',
+ '36.2':'概念实践 · 拆解具体动作','2.work':'边界教练 · 确定责任','3.work':'边界练习 · 预演沟通',
+ '29.work':'压力与恢复 · 选择恢复办法','59.2':'生理赋能 · 自选恢复练习',
+ '53.2':'照见 · 核对实际预测结果','7.work':'真实积极 · 区分事实与解释',
+ '16.work':'认知一致性 · 分析承诺差距','18.work':'真实自我 · 识别回避链',
+ '33.work':'信念工坊 · 设计微实验','40.work':'自我证据 · 选取行为依据',
+ '43.work':'当下心情 · 记录本次状态','60.1':'语音闹钟 · 核对关键时刻'
+})[key]||workTitles[Number(key.split('.')[0])]
+const workCapability=(key,source)=>btn(esc(workOperationLabel(key)),'handoff:'+key+(source?'@'+source:''),'soft min')
+// Primary action is always taken from the existing state machine. This layer
+// only chooses the specialist needed for the missing business output.
+function workStage(g){
+ const n=focusData(g),a=g.act
+ if(['paused','ended','done','wait','pending','verify'].includes(n.key))return {key:n.key,cmd:n.cmd,ops:[]}
+ if(v2Blocked(g))return {key:'window',cmd:'flow:slot',ops:['37.tree','49.2']}
+ const ready=a.started?[]:a.ifThen?['8.work','9.2']:[]
+ const by={
+  prereq:['37.tree','49.2'], window:['37.tree','49.2'],
+  reject:['48.6','49.2'], uncertain:['37.tree','49.2'], declined:['48.6','49.2'],
+  decision:['51.3','11.work'], capacity:['29.work','59.2'],
+  resource:['37.tree','49.2'], people:['2.work','3.work'], skill:['36.2'],
+  mind:['18.work','33.work'], unknown:['7.work','16.work'],
+  start:['25.work','48.5'], idle:['7.work','16.work'],
+  attempted:['42.2','35.1'], partial:['46.7'], change:['35.1','42.2'],
+  confirm:['46.7','40.work'], next:[], ready, verify:[],
+  wait:[],pending:[],paused:[],done:[],ended:[]
+ }
+ return {key:n.key,cmd:n.cmd,ops:by[n.key]||[]}
+}
+// An explicit specialist receipt can yield a different next operation depending
+// on whether it contains an observation, plan, condition or actual failure.
+// A chosen suggestion is applied through workEdit/workApply, not duplicated in
+// a second module; the existing receipt and state-machine guard remain authoritative.
+function workReceiptOps(g,r){
+ const stage=workStage(g),d=r.data||{}
+ if(['paused','ended','done','wait','pending','verify'].includes(stage.key))return []
+ if(['prereq','window','uncertain'].includes(stage.key)){
+  if(r.operation==='37.tree'&&d.status!=='completed')return ['49.2']
+  return []
+ }
+ if(['declined','reject'].includes(stage.key))return r.module===48?[]:['48.6']
+ if(r.module===49||r.operation==='37.tree')return [] // structured native transitions below
+ if(r.kind==='fact')return ['42.2','46.7'].filter(k=>Number(k.split('.')[0])!==r.module)
+ if(r.kind==='review')return ['35.1','48.6'].filter(k=>Number(k.split('.')[0])!==r.module)
+ if(r.kind==='condition')return d.observed?[]:['37.tree','49.2']
+ if(r.kind==='cue')return r.module===8?['9.2']:['8.work','9.2']
+ if(r.kind==='recovery')return stage.key==='capacity'?[]:['48.5']
+ if(r.kind==='plan'||r.kind==='first'||r.next)return [] // adopt in the original action first
+ return stage.ops.filter(k=>Number(k.split('.')[0])!==r.module).slice(0,2)
 }
 function workDesk(g){
  if(!workReady(g))return ''
- const n=focusData(g),a=g.act,list=workEvents(g),latest=list[0]
- const active=unmet(g)&&g.status!=='next'?[37,49]:
-   n.key==='ready'?(a.started?[22,43]:a.ifThen?[8,9]:[48,25]):
-   n.key==='attempted'?[42,35]:n.key==='capacity'?[29,59]:
-   n.key==='decision'?[51,11]:n.key==='window'?[37,49]:n.ids
- const choices=[...new Set(active)].filter(i=>workTitles[i]).slice(0,2)
+ const flow=workStage(g),list=workEvents(g),latest=list[0]
+ const choices=flow.ops
  return `<div class="workDesk"><div class="line wrap"><strong>这一步可以用</strong>${link('全部专项','workMenu','search')}</div>
-   <div class="workChips">${choices.map(i=>workLabel(i)).join('')}</div>
+   ${choices.length?'<div class="workChips">'+choices.map(key=>workCapability(key)).join('')+'</div>':
+   '<p class="muted slim">按当前行动继续处理，无须额外开启练习或重复建任务。</p>'}
    ${latest?`<div class="workRecent">${item(latest.transfer.title,short(latest.transfer.text,59),'workView:'+latest.transfer.id,'log','sea')}
     ${link('本次行动的回传记录 · '+list.length,'workHistory')}</div>`:''}</div>`
 }
 function workDirectory(source){
  const g=goal(),entry=workGet(source)
  if(source&&!entry)return fail('这条记录不属于当前行动。')
- const order=[...new Set([...(entry?workNext(entry.transfer.module,entry.transfer.kind):focusData(g).ids),...modules.map((_,i)=>i+1)])].filter(i=>workTitles[i])
+ const recommended=entry?workReceiptOps(g,entry.transfer):workStage(g).ops
+ const order=modules.map((_,i)=>i+1).filter(i=>workTitles[i])
  show(source?'把这份结果交给…':'按具体功能处理',contextBar(g)+
    (entry?hint(esc(short(entry.transfer.text,160)),entry.transfer.title):'')+
+   (recommended.length?'<h3>当前业务所需</h3><div class="workChips">'+recommended.map(key=>workCapability(key,source)).join('')+'</div>':'')+
    '<input class="inp gap" type="search" id="workSearch" aria-label="搜索专项" placeholder="输入模块或操作，例如：问题树、核查、复盘">'+
-   '<div class="workList">'+order.map(id=>item(workTitles[id],workName(id),workCmd(id,source),'route','sea')).join('')+'</div>'+
+   '<h3>按需选择已有模块</h3><div class="workList">'+order.map(id=>item(workTitles[id],workName(id),workCmd(id,source),'route','sea')).join('')+'</div>'+
    '<h3 class="gap">其他具体操作</h3><div class="workList workExtra">'+goalPathways.targets().map(o=>item(o.title,o.name,'handoff:'+workOpKey(o)+(source?'@'+source:''),'route','sea')).join('')+'</div>')
  $('#workSearch').addEventListener('input',()=>{
    const q=v('workSearch').toLowerCase()
@@ -148,7 +202,7 @@ function canUseWork(g,r){
 function workView(id){
  const g=goal(),e=workGet(id)
  if(!e)return fail('当前行动已改变，回传仍在原历程中。')
- const r=e.transfer,src=workGet(r.source),proposed=r.data?.need||'',others=workNext(r.module,r.kind)
+ const r=e.transfer,src=workGet(r.source),proposed=r.data?.need||'',others=workReceiptOps(g,r)
  const already=g.events.some(t=>t.appliedReceipt===r.id)
  const candidate=canUseWork(g,r)&&!already
  const before=`<div class="workReceipt">${small(workName(r.module),'green')} ${small(stamp(r.at),'gray')}
@@ -166,7 +220,7 @@ function workView(id){
  show(r.title,before+action+follow+
    `<p class="muted gap">${proposed?'保存前提不会把它标为已满足。':'带回的内容已保留，行动结果由你确认。'}</p>
    <div class="line wrap gap"><h3>带着结果继续</h3>${link('交给其他专项','workMenu:'+r.id)}</div>
-   <div class="workChips">${others.map(i=>workLabel(i,r.id)).join('')}</div>
+   <div class="workChips">${others.map(key=>workCapability(key,r.id)).join('')}</div>
    <div class="ctas">${link('再打开这一项','handoff:'+r.operation+(r.source?'@'+r.source:''))}
    ${link('回传记录','workHistory')}${unmet(g)?link('核查原前提','preflight'):''}${link('回到原行动','tab:today')}</div>`)
 }
