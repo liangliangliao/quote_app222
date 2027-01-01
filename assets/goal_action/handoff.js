@@ -131,12 +131,56 @@ function workTrialOpen(g,r){
 }
 function workPreviousTrial(g,id=null){
  const previous=g.act.previous
- if(!previous||previous===g.act.id||!workReady(g)||!allowedToAct(g)||g.hold||activeHelp(g)||
+ if(!previous||previous===g.act.id||!Number.isSafeInteger(g.act.trialSource)||!workReady(g)||!allowedToAct(g)||g.hold||activeHelp(g)||
     ['paused','ended','done','wait','pending','verify','decision','capacity','declined','reject'].includes(workStage(g).key))return null
  return g.events.find(e=>e.act===previous&&e.rev===g.rev&&e.stage===g.steps[g.at].name&&sameObject(g,e)&&
-   e.actionName&&!e.withdrawn&&Number.isSafeInteger(e.transfer?.id)&&(id==null||id===e.transfer.id)&&workTrialOpen(g,e.transfer))||null
+   e.actionName&&!e.withdrawn&&e.transfer?.id===g.act.trialSource&&(id==null||id===e.transfer.id)&&
+   e.transfer.next===g.act.first&&e.transfer.data?.check===g.act.proof&&workTrialOpen(g,e.transfer))||null
 }
 
+// An invitation to compare a later observation never counts as a result.
+function workTrialOffer(g){
+ const trial=workPreviousTrial(g)
+ if(!trial)return ''
+ return item('对照这次试验，核对后写回原复盘卡',trial.transfer.data.check,'handoff:46.7@'+trial.transfer.id,'log','sea','tile')
+}
+function workTrialRecorded(g,source,r,evt){
+ const d=r.data
+ if(!source||r.operation!=='46.7'||!d?.feedbackSaved||!d.observed||
+    source.transfer.id!==g.act.trialSource||source.transfer.id!==r.source||
+    source.transfer.data.trialId!==d.trialId||source.transfer.data.reviewId!==d.reviewId)return
+ const x=g.experiments.find(t=>t.appliedTo===g.act.id&&t.source===source.id)
+ const verdict=({helped:'有帮助',not_helped:'没有帮助',unclear:'还说不清'})[d.feedback]
+ if(!x||!verdict)return
+ x.trialFeedback=evt.id
+ if(!x.feedback)x.feedback=verdict+' · '+d.observed
+}
+function workTrialResult(g,r){
+ return r.operation==='46.7'&&r.source===g.act.trialSource&&r.data?.trialId&&
+   r.data.feedbackSaved===true&&r.data.observed&&g.status==='active'&&!g.hold&&!activeHelp(g)&&
+   workEvents(g)[0]?.transfer.id===r.id&&
+   g.experiments.some(x=>x.appliedTo===g.act.id&&x.trialFeedback===workGet(r.id)?.id)
+}
+function prepareWorkPlan(g,r){
+ const trial=workTrialOpen(g,r),when=trial&&r.data.when||''
+ let note='带入 · '+r.title
+ if(trial){
+  pending.changeBridge.trialSource=r.id
+  note+='。'+(when?'约定试验时间为「'+when+'」，请核对下方安排。':'')+
+    '改动第一步或完成依据会作为独立尝试保留。'
+ }
+ nextAct('nextAct',g.status==='next'?g.steps[g.at]?.name:g.act.name,note)
+ if($('#af'))$('#af').value=r.next
+ if($('#ap'))$('#ap').value=r.data?.check||g.act.proof||''
+ if(!when)return
+ // Do not turn relative phrases such as “next Monday” into an unrelated
+ // appointment by silently copying the old date and reminder.
+ const m=/^(\d{4}-\d{2}-\d{2})(?:[ T]([01]\d|2[0-3]):([0-5]\d))?$/.exec(when.trim())
+ const date=m&&m[1]>=day()?m[1]:''
+ if($('#ad'))$('#ad').value=date
+ if($('#at'))$('#at').value=date&&m[2]?m[2]+':'+m[3]:''
+ if($('#fixed'))$('#fixed').checked=false
+}
 // Explicit input contracts for local operations. A receipt's narrative, private
 // note or AI hypothesis is never used as a factual outcome. Only the matching
 // typed fields can seed these editable forms.
@@ -255,8 +299,9 @@ function addWork(ctx,r){
     goal().events.some(e=>e.transfer?.id===r.id))return false
  const source=workGet(r.source)||(r.source&&r.operation==='46.7'?workPreviousTrial(goal(),r.source):null)
  const ids=source?[source.transfer.module,r.module]:[r.module]
- log('带回结果',workName(r.module)+' · '+r.title,[r.text,r.next&&'可选下一步 · '+r.next,r.data?.note].filter(Boolean).join('\n'),
+ const evt=log('带回结果',workName(r.module)+' · '+r.title,[r.text,r.next&&'可选下一步 · '+r.next,r.data?.note].filter(Boolean).join('\n'),
    {transfer:r,actionName:ctx.name,at:r.at,chain:ids,source:source?.id})
+ workTrialRecorded(goal(),source,r,evt)
  return true
 }
 let inboxScope='',workBusy=false
@@ -354,7 +399,8 @@ function workView(id){
    ${r.data?.status==='CONTRADICTED'?hint(esc(r.data.counter||'请重新选择下一步。'),'与预期不符，考虑改道','warn'):r.next&&!workFinished(r)?hint(esc(r.next),'可以这样继续'):''}
    ${r.recordId?`<details class="more"><summary>查看原记录编号</summary><small>${esc(r.recordId)}</small></details>`:''}</div>`
  const follow=workFollow(r),local=already?'':workLocalOptions(g,r)
- const action=already?hint('这份结果已采用，保留在本次行动的历程中。'):
+ const action=workTrialResult(g,r)?btn('用本次观察起草行动结果','workOutcome:'+r.id,'primary gap'):
+   already?hint('这份结果已采用，保留在本次行动的历程中。'):
    r.kind==='fact'?btn('核对后记为本次观察','workFact:'+r.id,'soft gap'):
    candidate?btn(proposed?'核对前提与核查动作':'核对并调整第一步','workEdit:'+r.id,'primary gap'):
    !local&&canPlanWork(g,r)?
@@ -381,7 +427,7 @@ function workDispatch(cmd,k){
     return true
    }
  }
- if(!['handoff','workView','workMenu','workHistory','workEdit','workApply','workFact','workNew','workBasis'].includes(cmd))return false
+ if(!['handoff','workView','workMenu','workHistory','workEdit','workApply','workFact','workNew','workBasis','workOutcome'].includes(cmd))return false
  const g=goal(),a=g.act
  if(!workReady(g)){notify('请先切换到可用的个人目标');return true}
  if(cmd==='handoff'){doWork(k).catch(handleError);return true}
@@ -389,6 +435,12 @@ function workDispatch(cmd,k){
  if(cmd==='workMenu'){workDirectory(k);return true}
  if(cmd==='workHistory'){workHistory();return true}
  const e=workGet(k),r=e?.transfer
+ if(cmd==='workOutcome'){
+   if(!r||!workTrialResult(g,r)){notify('当前试验或行动已变化。');return true}
+   result()
+   if($('#obs'))$('#obs').value=r.data.observed
+   return true
+ }
  if(cmd==='workBasis'&&r?.data?.observed&&unmet(g)){
    preflight();if($('#basis'))$('#basis').value=r.data.observed
    return true
@@ -405,8 +457,7 @@ function workDispatch(cmd,k){
    pending={workReceipt:{id:r.id,snapshot:workPlanSnapshot(g,e)},
     changeBridge:{...stampScope(g),ids:[r.module,9],act:a.id,source:e.id,op:r.operation,label:r.title,
       baseline:r.data?.prior||a.first||a.name,change:r.next,test:r.data?.check||a.proof||g.standard}}
-   nextAct('nextAct',g.status==='next'?g.steps[g.at]?.name:a.name,'带入 · '+r.title)
-   if($('#af'))$('#af').value=r.next
+   prepareWorkPlan(g,r)
    return true
  }
  if(!canUseWork(g,r)){notify('原安排已变化，请先处理当前情况。');return true}

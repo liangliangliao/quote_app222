@@ -95,7 +95,10 @@ function todayHero(g){
 }
 function todayPage(g){
  const x=g.experiments?.find(e=>!e.feedback&&e.appliedTo===g.act.id)
- const tag=x&&!activeHelp(g)?'<div class="line gap hint wrap"><div><strong>这次准备改变</strong>'+esc(x.change)+'</div>'+btn('记录效果','effect:'+x.id,'min')+'</div>':''
+ const trial=workPreviousTrial(g)
+ const tag=x&&!activeHelp(g)?'<div class="line gap hint wrap"><div><strong>这次准备改变</strong>'+esc(x.change)+
+   (trial?.transfer.data.when?'<p>试验约定　'+esc(trial.transfer.data.when)+'</p>':'')+'</div>'+
+   (trial?btn('核对试验效果','handoff:46.7@'+trial.transfer.id,'min'):btn('记录效果','effect:'+x.id,'min'))+'</div>':''
  const secondary=(!g.sourceWarning&&!activeHelp(g)&&!g.hold&&!disposition(g)&&g.status==='active')?
    link('按我的条件调整','practice:51')+link('预测行动难点','forecast'):''
  return '<div class="personalDay"><div>'+todayHero(g)+tag+contextualNext(g)+remainingLine(g)+followPanel(g)+

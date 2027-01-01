@@ -349,10 +349,11 @@ function bindChange(g,a){
  const b=pending.changeBridge
  if(!b||!sameStage(g,b)||edge(35)!==40)return
  const change=a.first||b.change
+ if(b.trialSource&&a.first===b.change&&a.proof===b.test)a.trialSource=b.trialSource
  // Edited instructions are a new local experiment, not evidence for the old trial.
  const tal=b.tal?.original===change&&a.name===b.targetName?b.tal:undefined
  if(b.reference){a.reference=b.reference;log('选择知识实践',b.reference.title,b.reference.source+' · '+change,{reference:b.reference})}
- const x={id:uid(),act:b.act,appliedTo:a.id,tal,change,test:b.test,k:b.k||'change',feedback:'',source:b.source,lessonId:b.lessonId}
+ const x={id:uid(),act:b.act,appliedTo:a.id,tal,change,test:b.trialSource?(a.proof||a.name):b.test,k:b.k||'change',feedback:'',source:b.source,lessonId:b.lessonId}
  g.experiments.unshift(x)
  recordBridge(g,b,'原来 · '+b.baseline+'。改为 · '+change+'。验证 · '+x.test,b.source)
 }

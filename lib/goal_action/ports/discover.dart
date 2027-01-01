@@ -480,7 +480,8 @@ WorkTask _evidence(WorkOrder o) {
               : o.proof.isEmpty
                   ? o.standard
                   : o.proof),
-      WorkField('actual', '已观察到的事实', initial: testing ? '' : o.fact),
+      WorkField('actual', '已观察到的事实',
+          initial: o.sourceModule == 35 && o.operation != '46.7' ? '' : o.fact),
       const WorkField('status', '这次发生了什么', options: {
         'NOT_DONE': '未开始或中止',
         'OBSERVING': '已行动，仍在观察',

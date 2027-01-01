@@ -138,6 +138,9 @@ void main() {
     action['id'] = 'act2';
     action['name'] = '联系考试院';
     action['previous'] = 'act1';
+    action['trialSource'] = trial['id'];
+    action['first'] = trial['data']['response'];
+    action['proof'] = trial['data']['check'];
     await save();
     return evt;
   }
@@ -264,6 +267,42 @@ void main() {
     expect(outcomes.last['observed_outcome'], answer['actual']);
     expect(outcomes.last['outcome'], 'helped');
     expect(await db.query('fp_learning_card'), hasLength(1));
+  });
+
+  test('只带入同一试验的新观察，换做法、换试验、外部导入不能沿用', () async {
+    final trial = await startTrial();
+    await carry(trial);
+    await attempt('new', '已经取得本期安排');
+    final event = goal['events'].first;
+    event['trialSource'] = trial['id'];
+    event['did'] = true;
+    await save();
+    Future<String> draft() async =>
+        field((await open('46.7', trial['id'])).task, 'actual').initial;
+    expect(await draft(), '已经取得本期安排');
+    for (final field in <String, dynamic>{
+      'trialSource': -1,
+      'did': false,
+      'source': 'outside',
+      'v2Import': 'outside'
+    }.entries) {
+      final old = event[field.key];
+      event[field.key] = field.value;
+      await save();
+      expect(await draft(), isEmpty);
+      event[field.key] = old;
+    }
+    for (final field in <String, dynamic>{
+      'trialSource': -1,
+      'first': '改用另一种方式',
+      'proof': '新标准'
+    }.entries) {
+      final old = action[field.key];
+      action[field.key] = field.value;
+      await save();
+      await expectLater(open('46.7', trial['id']), throwsStateError);
+      action[field.key] = old;
+    }
   });
 
   test('禁止转送同级、旧阶段、被撤回或未真正落库的试验', () async {

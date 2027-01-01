@@ -131,7 +131,22 @@ class Exchange {
       }
       final fact = session.latestOutcome;
       final observed = _text(source?.data['observed']);
-      final observation = source?.kind == 'fact'
+      // Only an explicit observation for this exact later trial can prefill
+      // its comparison. Never copy the failure that motivated the trial.
+      final checkingTrial = sourceModule == 35 && operation == '46.7';
+      final linkedOutcome = checkingTrial &&
+          sourceScope != session.scope &&
+          fact?['trialSource'] == sourceSeq &&
+          fact?['result'] == true &&
+          fact?['did'] == true &&
+          fact?['actionName'] == a['name'] &&
+          fact?['stage'] == session.stage &&
+          fact?['v2Import'] == null &&
+          fact?['source'] == null &&
+          fact?['transfer'] == null;
+      final observation = checkingTrial
+          ? (linkedOutcome ? _text(fact?['observed']) : '')
+          : source?.kind == 'fact'
           ? (observed.isEmpty ? source!.text : observed)
           : (sourceModule == 46 && module == 42)
               ? observed
@@ -289,7 +304,10 @@ class _Session {
     final r = events
         .where((e) => e['transfer']?['id'] == seq)
         .firstOrNull?['transfer'];
-    return r?['module'] == 35 &&
+    return action['trialSource'] == seq &&
+        action['first'] == data['response'] &&
+        action['proof'] == data['check'] &&
+        r?['module'] == 35 &&
         r['operation'] == '35.1' &&
         r['recordId'] == data['trialId'] &&
         r['data']?['reviewId'] == data['reviewId'] &&

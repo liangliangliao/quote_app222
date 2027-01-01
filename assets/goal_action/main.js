@@ -301,6 +301,7 @@ function saveAct(){
  carryAction(a,old,edit,pending.actionMode)
  if(edit&&a.name===old.name&&a.first===old.first){
   if(old.previous)a.previous=old.previous
+  if(old.trialSource&&a.proof===old.proof)a.trialSource=old.trialSource
   if(old.afterResult)a.afterResult=old.afterResult
  }else if(linkOld)a.previous=old.id
  else delete a.previous
@@ -343,7 +344,7 @@ function saveResult(){
  let what=$('#outcomes .on').textContent
  let note=v('obs'),did=k!==4&&!wait
  let t=k===2?'下次跟进 · '+v('fd')+' '+v('ft')+' '+v('followName'):''
- let e=log(what,a.name,[note,t].filter(Boolean).join('\n'),{result:true,actionName:a.name,did,observed:note,expected:a.proof||a.name,duration:elapsed(a)})
+ let e=log(what,a.name,[note,t].filter(Boolean).join('\n'),{result:true,actionName:a.name,...(a.trialSource&&did&&k!==2?{trialSource:a.trialSource}:{}),did,observed:note,expected:a.proof||a.name,duration:elapsed(a)})
  const ex=g.experiments.find(x=>!x.feedback&&x.appliedTo===a.id)
  if(ex&&k!==4&&k!==2&&!wait&&v('evalChange')&&!['没有采用','还说不清'].includes(v('evalChange'))){ex.feedback=[v('evalChange'),note].filter(Boolean).join(' · ');log('验证改变',ex.change,ex.feedback,{source:e.id,guided:true})}
  if(db.use&&ex?.tal&&ex.tal.original===a.first&&e.did&&k!==2&&note&&['有帮助','没有帮助','还说不清'].includes(v('evalChange'))){
@@ -363,7 +364,7 @@ function saveResult(){
  const done=counts(g)===g.steps.length
  show('结果已记入目标',`${hint(esc(note||a.name),what)}
  <p class="muted gap">${k===2?'保留之前的进展。下次回看时间为 '+esc(vTemp(g.act))+'。可在今日行动开启提醒。':k>=3?'一次结果只说明这次的情况。可以先休息，或看看哪里能调整。':done?'阶段已完成，请核对最初的达成标准。':'行动完成和目标达成分别确认。你可以继续、换路，或先停一下。'}</p>
- <div class="gap"></div>${outcomeNext(g)}${resultGuideSlot(g,e)}
+ <div class="gap"></div>${outcomeNext(g)}${workTrialOffer(g)}${resultGuideSlot(g,e)}
  ${addResultLinks(g,e)}${talControls(g,e)}${offerExperience(e)}
  ${k===3?item('先照顾状态','先恢复，稍后决定是否复盘','guide:rest','heart','sea','tile'):k===4?item('条件有变化','错过时段、精力不足、重新考虑意愿','timing','clock','sea','tile'):item('复盘这一次','选择一项改变，看看下次有没有用','review:'+e.id,'sprout','sea','tile')}
  ${k===4&&!wait?item('重新安排这一步','保留动作，调整时间','retry','today','','tile'):k===3&&!wait?item('处理具体困难','查看相关条件和解决办法','block','today','','tile'):''}
