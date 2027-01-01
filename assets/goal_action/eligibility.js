@@ -72,6 +72,13 @@ function guideAvailability(g,source=null){
  const adjust=scheduled?['60.5']:[]
  const followReceipt=(title,reason)=>direct(title,reason,'workView:'+r.id)
 
+ // A pause or a request to observe is not an invitation to press on.
+ if(active&&((r.module===42&&['pause','exit'].includes(d.choice))||
+    (r.module===46&&['EXIT','OBSERVE'].includes(d.decision)))){
+  out.stage='reflect'
+  followReceipt('查看这次决定','已保留这次选择，等有新情况再决定。')
+  return stop('已选择观察、暂停或退出，不安排执行')
+ }
  // Strong states override all incoming suggestions, including past success.
  if(stage==='decision'){
   limit(['1.1','1.2','1.work','11.work','12.work','51.work','51.3','64.2',
@@ -88,10 +95,17 @@ function guideAvailability(g,source=null){
    if(linkedTree)prefer('37.tree')
    followReceipt('核对反证与改道条件','观察与假设冲突。先核对这次结果，保留目标，再决定是否换路。')
   }
+ }else if(active&&r.module===35&&d.trialId){
+  limit(['46.7'],'先记录这次改变的实际效果，不重复建立试验')
+  prefer('46.7')
+  followReceipt('查看要验证的改变','先在现实中尝试。取得实际观察后再核验。')
  }else if(active&&['plan','cue','first'].includes(r.kind)&&r.next&&!adopted&&
           !['window','uncertain','prereq','resource'].includes(stage)&&!a.started){
   followReceipt('核对刚带回的建议','建议还没有采用。先看会改变哪一步，或保留原安排。')
   return stop('未采用的建议不能当作已执行的计划')
+ }else if(stage==='next'&&planAvailable(g)){
+  direct('核对并安排下一步','你已确认完成上一阶段。请看下一阶段的做法，决定是否采用。','nextAct')
+  return stop('先确认下一阶段的动作，不重复上一项行动')
  }else if(stage==='confirm'||stage==='next'||stage==='partial'){
   // Never replace the completed part or offer to start the previous action.
   limit(['46.7','46.10','46.work','40.work','40.2','48.7','48.8','48.9','45.4','42.5',
@@ -179,6 +193,7 @@ function guideAvailability(g,source=null){
    if(!linked&&['8.3','8.4','9.4','9.5'].includes(k))return '还没有本次行动的关联计划'
    if(!linked&&id===9&&!a.date&&!a.time&&!(a.ifThen?.when&&a.ifThen?.response))return '先约定时间或触发条件'
   }
+  if(k==='46.7'&&active&&r.module===35&&d.trialId)return ''
   if(k==='37.tree'&&!need&&!hypothesis&&!tree&&!todo&&stage!=='unknown'&&stage!=='idle'&&stage!=='attempted')return '当前没有需要核查的前提'
   if(k==='49.8'&&!(hypothesis&&d.hasFacts&&d.problemState==='VERIFYING'))return '取得本次实际观察后才能验算'
   if(k==='49.7'&&!(hypothesis&&!d.hasFacts&&['READY','IN_PROGRESS','BLOCKED','DONE'].includes(d.actionState))&&

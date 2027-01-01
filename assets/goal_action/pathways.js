@@ -410,24 +410,27 @@ const goalPathways=(()=>{
   read:['我选择的出处和适用情境','这次只采用的一个做法','通过什么结果判断这次有没有用？']
  }
  const snapshot=g=>JSON.stringify([stampScope(g),g.act.name,g.act.first,g.act.proof,g.act.need,g.act.checked,g.act.started,g.act.date,g.act.time,g.act.mins,g.status,g.standard,g.events[0]?.id,g.fulfil?.objectId,g.fulfil?.contract])
- function draft(g,o,f={}){
+ function draft(g,o,f={},transfer=null){
   const [xLabel,yLabel,testLabel,example]=custom[o.key]||forms[o.mode]
   const a=g.act, m=o.mode, fact=task(g)
   const prior=m==='cue'?fact?.failedCue?.when||a.ifThen?.when:
     m==='first'?a.proof||g.standard:m==='change'?fact?.observed||a.first||a.name:
     m==='rest'?a.name:m==='why'?g.policy?.reason:m==='probe'?unmet(g)?a.need:'':m==='budget'?a.proof||a.name:''
-  const x=f.x??prior??'',y=f.y??(m==='budget'?a.mins:m==='why'?g.policy?.cost||'':'')
+  const x=f.x??transfer?.x??prior??'',y=f.y??transfer?.y??(m==='budget'?a.mins:m==='why'?g.policy?.cost||'':'')
   const details=m==='why'?
    field('pathRule','我决定保留的必要条件，也会用于核验',f.rule??g.policy?.rule??'','如单程通勤不超过30分钟')+
    selector('pathMode','下一步想怎样决定？',[['verify','先核实'],['compare','比较不同选项'],['sample','先试小样']],f.mode||g.policy?.mode)+
    localHint('选择路线后再确认是否更新。也可以完全不采用。'):
-   ['change','read'].includes(m)?field('pathTest',testLabel,f.test??'',a.proof||'填写可观察的差异'):''
+   ['change','read'].includes(m)?field('pathTest',testLabel,f.test??transfer?.test??'',a.proof||'填写可观察的差异'):''
   const note=['change','read'].includes(m)?'先起草下一轮，保存行动时才建立试验。':m==='why'?'新路线须本人确认。':'先预览，再决定是否采用。'
-  pending={pathV2:{o,initial:snapshot(g)}}
-  show(o.title,header(g,o)+
+  pending={pathV2:{o,initial:snapshot(g),transfer}}
+  show(o.title,header(g,o)+transferNotice(transfer)+
    field('pathX',xLabel,x,'按自己实际情况填写','area')+
    field('pathY',yLabel,y,example||'只选一个具体做法',m==='budget'?'number':'area')+
-   details+localHint('知行本地练习 · '+note)+connectors(g,o),'预览影响','pathV2Preview','不采用')
+   details+localHint('知行本地练习 · '+note)+connectors(g,o),'预览影响','pathV2Preview',transfer?'返回原结果':'不采用',transfer?'workView:'+transfer.id:'close')
+ }
+ function transferNotice(t){
+  return t?hint('只带入这次要用的内容。可以改写或放弃，原记录会保留。','来自 · '+esc(t.title||workName(t.module))):''
  }
  function open(g,o){
   const b=blocked(g,o)
@@ -493,11 +496,18 @@ const goalPathways=(()=>{
 
 
  function attachment(g,o,more=[]){
-  return {...stampScope(g),op:o.key,label:o.title+' · '+o.key,source:task(g)?.id,ids:edges([o.id,o.to,...more])}
+  const transfer=pending.pathV2?.o===o?pending.pathV2.transfer:null
+  return {...stampScope(g),op:o.key,label:o.title+' · '+o.key,source:transfer?.source||task(g)?.id,
+   ids:edges([...(transfer?[transfer.module]:[]),o.id,o.to,...more])}
  }
  function active(g){
   const p=pending.pathV2
-  return p&&p.initial===snapshot(g)&&!guard(g)&&!blocked(g,p.o)?p:null
+  if(!p||p.initial!==snapshot(g)||guard(g)||blocked(g,p.o))return null
+  if(p.transfer){
+   const current=workLocalInput(g,p.o.key,p.transfer.id,guideAvailability(g),true)
+   if(!current||JSON.stringify(current)!==JSON.stringify(p.transfer))return null
+  }
+  return p
  }
  function preview(g,p){
   const f={x:v('pathX'),y:v('pathY'),test:v('pathTest'),rule:v('pathRule'),mode:v('pathMode')}
@@ -522,9 +532,9 @@ const goalPathways=(()=>{
    g.status==='next'?'这次行动已经留下结果，将起草下一次行动。':
    a.ifThen&&m!=='budget'?'采用后将替换原预案。原行动和完成要求保留。':'原行动和完成要求保留。不会标为完成或新增同名任务。'
   p.f=f
-  show(title,header(g,o)+
+  show(title,header(g,o)+transferNotice(p.transfer)+
    '<div class="flowsteps"><div><small>原来</small><p>'+esc(before)+'</p></div><div><small>采用后</small><p>'+esc(step)+'</p></div></div>'+
-   hint(esc(f.test||a.proof||g.standard),'要核实的结果')+localHint(info)+'<div id="conflict"></div>'+link('不采用','close'),
+   hint(esc(f.test||a.proof||g.standard),'要核实的结果')+localHint(info)+'<div id="conflict"></div>'+link('不采用',p.transfer?'workView:'+p.transfer.id:'close'),
    experiment||g.status==='next'?'继续安排':'确认修改','pathV2Apply','修改内容','pathV2Back')
  }
  function prepareTrial(g,p,f){
@@ -535,7 +545,7 @@ const goalPathways=(()=>{
   p.f=f
   const b=attachment(g,o,[22])
   const previous=g.remaining?.act===g.act.id?g.remaining:null
-  const h={k,title:o.title,step:step+f.y,test:test||'记录实际效果。',ids:b.ids,code:m==='rest'||m==='ground'?'rest-time':'path-'+o.key,
+  const h={k,title:o.title,step:step+f.y,test:p.transfer?.test||test||'记录实际效果。',ids:b.ids,code:m==='rest'||m==='ground'?'rest-time':'path-'+o.key,
     prediction:m==='predict'?f.x:'',bridge:b}
   const picks=[...new Set([k,...(previous?.picks||[])])]
   draftHelp={act:g.act.id,picks,origin:b.source,fact:f.x,original:previous?.original||f.x,pool:[h]}
@@ -552,7 +562,7 @@ const goalPathways=(()=>{
   if(['change','read'].includes(m)||g.status==='next'){
    const b={...attachment(g,o,[35,9]),baseline:f.x,change:f.y,test:f.test||a.proof||g.standard}
    if(m==='read')b.reference={id:'method-'+o.key,title:o.name,source:f.x}
-   pending={changeBridge:b}
+   pending={changeBridge:b,...(p.transfer?{pathV2:p}:{})}
    nextAct('nextAct',g.status==='next'?g.steps[g.at].name:a.name,'原来 · '+f.x+'。这次核对 · '+b.test)
    $('#af').value=f.y
    $('#ap').value=g.status==='next'?'':a.proof||''
@@ -563,7 +573,8 @@ const goalPathways=(()=>{
    if(!confirmSlot({...a,mins:+f.y}))return
    const old=a.mins
    a.mins=+f.y
-   recordBridge(g,attachment(g,o,[9]),f.x+' · '+old+' → '+a.mins+' 分钟',task(g)?.id)
+   const b=attachment(g,o,[9])
+   recordBridge(g,b,f.x+' · '+old+' → '+a.mins+' 分钟',b.source)
   }else{
    const cue=m==='cue'||m==='cuetalk'
    const next=cue?'如果'+f.x+'，我就'+f.y:f.y
@@ -572,18 +583,30 @@ const goalPathways=(()=>{
    a.first=next
    if(!a.travel)a.cue=next
    const b=attachment(g,o,cue?[8,9]:[9])
-   recordBridge(g,b,(cue?'':f.x+' · ')+prior+' → '+next,b.source)
+   const event=recordBridge(g,b,(cue?'':f.x+' · ')+prior+' → '+next,b.source)
+   if(p.transfer)event.appliedReceipt=p.transfer.id
   }
   if(m==='budget'&&g.hold?.act===a.id&&g.hold.key==='capacity')delete g.hold
   if(g.status==='blocked'&&!g.hold){g.status='active';a.elapsed=0}
   finish('已放进原行动，等你回填实际结果','today')
  }
  function dispatch(cmd,key){
+  if(cmd==='saveAction'&&pending.pathV2?.transfer&&pending.changeBridge&&!active(goal())){
+   fail('行动或来源已变化，请回到当前行动重新选择。')
+   return true
+  }
   if(!cmd.startsWith('pathV2'))return false
   const g=goal()
   if(!g)return true
   if(cmd==='pathV2'){
    key=(key||'').replace(/^0(?=[1-9]\.)/,'')
+   if(key.includes('@')){
+    const match=/^(\d+\.\d+)@([1-9]\d*)$/.exec(key)
+    const transfer=match&&workLocalInput(g,match[1],Number(match[2]),guideAvailability(g),true)
+    if(!transfer)fail('这条结果无法带入此操作。请回到当前行动重新选择。')
+    else draft(g,lookup.get(match[1]),{},transfer)
+    return true
+   }
    const operation=lookup.get(key)
    if(/^m\d+$/.test(key))fromModule(g,+key.slice(1))
    // Where an existing specialist port is available, enter it directly from
@@ -603,7 +626,7 @@ const goalPathways=(()=>{
   }
   const p=active(g)
   if(!p){fail('行动、来源或条件已变化。请回到当前行动重新选择。');return true}
-  if(cmd==='pathV2Back')draft(g,p.o,p.f)
+  if(cmd==='pathV2Back')draft(g,p.o,p.f,p.transfer)
   if(cmd==='pathV2Preview')preview(g,p)
   if(cmd==='pathV2Apply')apply(g,p)
   if(cmd==='pathV2Use'&&draftHelp?.act===g.act.id&&draftHelp.pool?.[0].bridge?.op===p.o.key){

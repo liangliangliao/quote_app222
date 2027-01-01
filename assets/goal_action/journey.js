@@ -176,8 +176,11 @@ async function generate(mode){
   if(!result)return askOptions(mode,question)
   suggestion.routes=result.routes.map(r=>({
     name:String(r.name),why:String(r.why),cost:String(r.cost),items:r.items.slice(0,30),
-    first:String(r.first),hint:String(r.hint||''),proof:String(r.proof),need:String(r.need||'')
+    first:String(r.first),hint:String(r.hint||''),proof:String(r.proof),need:String(r.need||''),
+    operationId:guideText(r.operationId,18),operationReason:guideText(r.operationReason,260),
+    fallback:guideText(r.fallback,480),milestones:Array.isArray(r.milestones)?r.milestones:[]
   }))
+  if(mode==='new'){delete pending.entryChoice;delete pending.manualChoice}
   suggestion.analysis=result.analysis
   suggestion.recommendations=aiOperationChoices(result.recommendations)
   suggestion.nextQuestion=typeof result.nextQuestion==='string'?result.nextQuestion:''
@@ -190,19 +193,22 @@ async function generate(mode){
 function optionsPage(){
  const {question,mode,analysis,routes}=suggestion
  show(mode==='one'?'可以怎样验证':'比较可选路线',
-  hint(esc(analysis||question),'先核对前提')+(suggestion.nextQuestion?hint(esc(suggestion.nextQuestion),'可以先澄清'):'' )+aiCapabilitySection(mode,suggestion.recommendations||[],suggestion.jev)+'<h3 class="gap">'+(mode==='one'?'核实方法':'可选计划')+'</h3>'+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
+  hint(esc(analysis||question),'先核对前提')+(suggestion.nextQuestion?'<div class="guideClarify"><strong>'+esc(suggestion.nextQuestion)+'</strong>'+field('answer','补充情况（可选）','','只有你确认后才会发送')+btn('补充后重新比较','refineAI','soft min')+'</div>':'' )+
+   (routes.length?'<h3 class="gap">'+(mode==='one'?'核实方法':'可选计划')+'</h3>':'')+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
    <p>${esc(r.why)}</p><p class="muted">代价与边界 · ${esc(r.cost)}</p>${r.need?hint(esc(r.need),'先确认'):''}
-   <ol>${r.items.map(x=>'<li>'+esc(x)+'</li>').join('')}</ol>
+   ${routeSummary(r)}${mode==='one'?'':routeStart(r,suggestion.recommendations)}
    <p>先做 · ${esc(r.first)}</p><p>验证 · ${esc(r.proof)}</p>
    ${btn(mode==='one'?'记录这次尝试':'按这条路线起草计划','pickAI:'+i,'soft')}</section>`).join('')+
+   (mode==='one'||!suggestion.recommendations?.length?'':'<details class="stepDetail" '+(pending.manualChoice?'open':'')+'><summary>比较其他工具，自选起点</summary>'+aiCapabilitySection(mode,suggestion.recommendations,suggestion.jev)+'</details>')+
    btn('我想换个问法','cancelRequest')+btn('暂不采用',mode==='new'?'backRoutes':'close','text'))
 }
 function chooseAI(i){
  const {mode,routes,token,question}=suggestion,r=routes[i]
  if(mode==='one')return problemForm(question,r.first,r.proof)
  const g=goal()
- if(!sameStage(g,token)||token.act!==g.act.id)return notify('当前任务已改变，请重新选择')
+ if(!r||!sameStage(g,token)||token.act!==g.act.id||suggestion.operationScope!==aiOperationScope(g))return notify('当前任务已改变，请重新选择')
  if(mode!=='new')pending={mode:'switch',policy:g.policy}
+ if(!pending.manualChoice)pending.entryChoice=routeOperation(r,suggestion.recommendations)
  const rule=pending.policy?.rule
  pending.routes=[{...r,...(rule?{need:[rule,r.need].filter(Boolean).join('。')}:{})}]
  pending.ai=true;draftPlan(0)
@@ -304,6 +310,11 @@ function serviceRoute(cmd,k){
   if(!guideEligible(g))return notify('请先选定一个正在处理的个人目标')
   // Explicit editable preview; do not send or adopt anything automatically.
   askOptions('current',guideContext(g)+'\n用户当前遇到的具体问题：'+q)
+  break
+ }
+ case 'refineAI':{
+  if(!suggestion||!v('answer'))return fail('请先补充一句实际情况。')
+  askOptions(suggestion.mode,suggestion.question+'\n需要澄清　'+suggestion.nextQuestion+'\n本人回答　'+v('answer'))
   break
  }
  case 'newAI':askOptions('new');break

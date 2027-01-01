@@ -269,7 +269,7 @@ Future<WorkTask> _observe(WorkOrder o) async {
             kind: 'fact',
             recordId: '$id',
             text: text,
-            data: {'new': true, 'note': note});
+            data: {'new': true, 'note': note, 'prior': did, 'observed': obs});
       });
 }
 

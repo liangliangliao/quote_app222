@@ -1,7 +1,7 @@
 'use strict'
 // The model can name an operation. Only this page can resolve that name into a
 // local action. Never execute a command, URL or field value supplied by a model.
-const guideStates=new Map(), initialGuideChoices=new Map()
+const guideStates=new Map()
 let guideVisible=true, guideGraphPromise, guideNoteDraft=null
 async function loadCapabilityGraph(){
  if(globalThis.ZHIXING_GRAPH)return globalThis.ZHIXING_GRAPH
@@ -39,7 +39,7 @@ function guideReceiptSummary(g){
  const transfers=guideCurrentEvents(g).filter(e=>e.transfer).slice(0,3)
  const rows=transfers.map(e=>{
   const r=e.transfer,d=r.data||{}
-  if(guidePrivate(r.module))return '自选工具已返回，内容留在本机，未判定任务结果'
+  if(!workSourcePublic(g,r))return '自选工具已返回，内容留在本机，未判定任务结果'
   const fields=[r.operation,guideText(r.kind,24),g.events.some(t=>t.appliedReceipt===r.id&&guideSame(g,t))?'已采用':'仅带回']
   if([37,49].includes(r.module)){
    for(const k of ['status','problemState','actionState'])if(typeof d[k]==='string'&&/^[a-z_]+$/i.test(d[k]))fields.push(k+'='+d[k])
@@ -50,6 +50,12 @@ function guideReceiptSummary(g){
     if(d.observed)fields.push('核查观察 '+guideText(d.observed,190))
     if(d.counter)fields.push('备选 '+guideText(d.counter,95))
    }
+  }
+  if([35,42,46].includes(r.module)){
+   for(const k of ['choice','decision'])if(/^[A-Za-z_]+$/.test(d[k]||''))fields.push(k+'='+d[k])
+   if(d.trialId)fields.push('已有待验证试验')
+   if(d.observed)fields.push('本次观察 '+guideText(d.observed,160))
+   if(d.change)fields.push('拟改变 '+guideText(d.change,100))
   }
   if(r.next&&!d.observed&&['first','cue','plan'].includes(r.kind))fields.push('建议 '+guideText(r.next,110))
   return fields.join(' / ')
@@ -63,7 +69,7 @@ function aiOperationScope(g){
  return JSON.stringify([guideSessionKey(g),g.title,g.standard,g.why,g.policy,g.steps,g.at,
   g.act.first,g.act.need,g.act.checked,g.act.proof,g.act.started,g.act.date,g.act.time,g.act.ifThen,
   g.status,stateOf(g),g.hold,g.help?.id,g.slot,g.sourceWarning,g.fulfil,g.block,
-  events[0]?.id,events[0]?.operation,events[0]?.kind,guideLastObservation(g),guideReceiptSummary(g),db.use])
+  events[0]?.id,events[0]?.operation,events[0]?.kind,guideLastObservation(g),guideReceiptSummary(g),stepContext(g),db.use])
 }
 function initialGuideOptions(){
  const keys=goalPathways.operations().map(o=>o.key)
@@ -85,7 +91,7 @@ function guideContext(g,access=guideAvailability(g),st=guideStates.get(g.id)){
   '本人理由与限制　'+guideText(g.why,250),'本人优先考虑　'+guideText(g.policy?.rule),
   '当前阶段　'+guideText(g.steps[g.at]?.name)+'，已确认 '+counts(g)+'/'+g.steps.length,
   '计划　'+guideText(g.steps.map(s=>guideText(s.name,70)+(s.done?'（已确认）':'')).join(' ｜ '),780),
-  '当前对象　'+guideText(g.fulfil?.label),'当前行动　'+guideText(a.name),'首步　'+guideText(a.first),
+  stepContext(g),'当前对象　'+guideText(g.fulfil?.label),(g.status==='next'?'上次行动　':'当前行动　')+guideText(a.name),'首步　'+guideText(a.first),
   '怎样核对　'+guideText(a.proof),'必要前提　'+(guideText(a.need)+(a.need?(a.checked?'（已核对）':'（待核对）'):'未指定')),
   '安排　'+guideText(a.date,16)+' '+guideText(a.time,10)+(a.started?'，已开始计时，实际产出待确认':''),
   '进展　'+stateLabel+' / '+access.stage+' / '+g.status,
@@ -115,7 +121,7 @@ function aiOperationChoices(rows){
 // No model-supplied route, command or source ID can be forwarded to WorkOrder.
 function guideReceiptFor(g,id,access){
  const r=guideLatest(g)
- if(!r||guidePrivate(r.module)||!access.sourceId||Number(access.sourceId)!==r.id||!workGet(r.id))return null
+ if(!r||!workSourcePublic(g,r)||!access.sourceId||Number(access.sourceId)!==r.id||!workGet(r.id))return null
  const actual=goalPathways.relation(r.operation)?.targetKey===id
  const investigation=(r.operation==='37.tree'&&['49.2','37.tree','37.12','37.11'].includes(id))||
   (r.module===49&&['49.7','49.8','49.10','49.11','37.tree','48.6'].includes(id))
@@ -129,7 +135,8 @@ function guideCommand(g,id,access){
   const source=guideReceiptFor(g,id,access)
   return 'handoff:'+(o.mode==='specialist'?id:workOpKey(o))+(source?'@'+source.id:'')
  }
- return 'pathV2:'+id
+ const source=typeof workLocalSource==='function'&&workLocalSource(g,id,access)
+ return 'pathV2:'+id+(source?'@'+source:'')
 }
 function openGuidedOperation(id){
  const g=goal()
@@ -161,7 +168,9 @@ function aiCapabilitySection(mode,choices,jev){
   const predicted=r.phase==='possible',score=jev?.status==='JEV'?jev.answers?.['cap_'+id]:null
   const name=describeChoice(id),other=alt?describeChoice(alt.key):''
   const picked=initial&&pending.entryChoice
-  const from=!predicted&&access?guideReceiptFor(g,id,access):null
+  const local=o.mode!=='specialist'&&!workExact(o)
+  const from=!predicted&&access?(local&&typeof workLocalSource==='function'?
+    workGet(workLocalSource(g,id,access))?.transfer:guideReceiptFor(g,id,access)):null
   const label=initial?(picked===id?'已选为首项':'建立目标后先用这项'):'使用「'+o.title+'」'
   const why=predicted?r.condition:r.reason
   const detail=`<div class="guideBody">
@@ -204,11 +213,11 @@ function wasOffered(result,id,g){
 }
 function guidePrefer(id){
  if(suggestion?.mode!=='new'||pending.mode!=='new'||!suggestion.recommendations?.some(r=>r.phase==='current'&&(r.operationId===id||r.alternativeId===id)))return
- pending.entryChoice=id;optionsPage()
+ pending.entryChoice=id;pending.manualChoice=true;optionsPage()
 }
 function guideInitialPick(){
- const g=goal(),entry=initialGuideChoices.get(g.id)
- if(!entry||entry.scope!==aiOperationScope(g)||!guideAvailability(g).allowed.includes(entry.id))return notify('当前状态变化，请重新分析')
+ const g=goal(),entry=savedStart(g)
+ if(!entry||!guideAvailability(g).allowed.includes(entry.id))return notify('当前状态变化，请重新分析')
  openGuidedOperation(entry.id)
 }
 
@@ -224,9 +233,8 @@ function guideCleanup(){
    invoke('guideDisable',{goal:id}).catch(()=>{})
   }
  }
- for(const [id,entry] of initialGuideChoices){
-  const g=db.goals.find(x=>x.id===id)
-  if(!g||isClosed(g)||aiOperationScope(g)!==entry.scope)initialGuideChoices.delete(id)
+ for(const [id,st] of guideStates){
+  if(st.once&&(goal()?.id!==id||st.scope!==aiOperationScope(goal())))guideStates.delete(id)
  }
 }
 function guideReceiptSlot(g,r){
@@ -236,20 +244,21 @@ function guideReceiptSlot(g,r){
 function guidePanel(g,receipt=false){
  if(!guideEligible(g))return ''
  const st=guideStates.get(g.id),scope=aiOperationScope(g)
- const entry=initialGuideChoices.get(g.id)
- const first=entry?.scope===scope&&guideDescribe(entry.id)
+ const entry=savedStart(g)
+ const first=entry&&guideDescribe(entry.id)
  const graph=link('功能关系图','net','layers')
- const heading='<div class="line wrap"><h2>AI 全程引路</h2>'+graph+'</div>'
- const firstCard=first?'<div class="guideFirst"><b>你选的第一项</b>　'+esc(describeChoice(first.key))+
+ const heading='<div class="line wrap"><h2>'+(st?(st.once?'这一次的建议':'AI 全程引路'):'这一步需要帮助吗？')+'</h2>'+graph+'</div>'
+ const firstCard=first?'<div class="guideFirst"><b>已保留的起点</b>　'+esc(describeChoice(first.key))+
   (aiAllowed(g,first.key)?btn('进入这一步','guideInitialPick','min soft'):'<p>目前条件有变化，先核对原行动。</p>')+'</div>':''
- if(!st)return receipt?'<div class="guideInline">'+link('让 AI 比较下一步','guideEnable','bulb')+'</div>':
-  '<section class="guidePanel off">'+heading+firstCard+
-  '<p>说出卡点，比较相近做法。每次有新结果，再判断下一步。</p>'+
-  '<div class="guideButtons">'+btn('启用全程引路','guideEnable','soft min','bulb')+link('只问这一次','ask')+'</div></section>'
+ if(!st)return '<section class="guidePanel off">'+heading+firstCard+
+  (receipt===true?'':localOptions(g,first?.key))+
+  '<div class="guideButtons">'+btn('说说情况，问 AI','askOnce','soft min','msg')+
+   link('启用全程引路','guideEnable','bulb')+'</div></section>'
  const ok=st.scope===scope,live=ok&&st.result,access=guideAvailability(g)
  const direct=access.direct
  const footer=(direct?.cmd&&!receipt?btn(esc(direct.title),'guideDirect','min'):'')+
-  (st.running?'':link('补充情况','guideNote','pen'))+link('关闭引路','guideDisable')
+  (st.running?'':link('补充情况','guideNote','pen'))+link(st.once?'收起建议':'关闭引路','guideDisable')+
+   (st.once&&!st.running?link('启用全程引路','guideEnable','bulb'):'')
  const tip=st.notesKey===guideSessionKey(g)&&st.notes?.length?
   '<div class="guideNote">你补充了　'+esc(short(st.notes.at(-1),65))+'</div>':''
  const reject=live?.recommendations?.some(r=>r.phase==='current')?link('换个做法','guideOther'):''
@@ -259,7 +268,7 @@ function guidePanel(g,receipt=false){
     aiCapabilitySection('guide',live.recommendations,live.jev)+
     (!live.recommendations.some(r=>r.phase==='current')&&direct?.reason?'<p class="guideReason">'+esc(direct.reason)+'</p>':''):
    st.running?'<p role="status">正在对照进展、操作条件和可选路径…</p>':
-   st.error&&ok?'<p>这次没有取得 AI 建议。可以继续按本地流程处理，或检查模型设置后重试。</p>'+btn('重试判断','guideRetry','soft min'):
+   st.error&&ok?'<p>这次没有取得 AI 建议。可以继续按本地流程处理，或检查模型设置后重试。</p>'+btn('重试判断','guideRetry','soft min')+localOptions(g):
    '<p>根据最新的行动记录重新判断。</p>')+
   '<div class="guideButtons">'+reject+footer+'</div></section>'
 }
@@ -267,6 +276,9 @@ function paintGuidance(g){
  if(goal()!==g||tab!=='today')return
  const panel=$('#guidePanel')
  if(panel)panel.innerHTML=guidePanel(g)
+ const summary=$('#outcomeGuide')
+ if(summary&&D.open&&summary.dataset?.event===latestPublicResult(g)?.id)
+  summary.innerHTML=guidePanel(g,'outcome')
  const sheet=$('#receiptGuide')
  if(sheet&&D.open&&Number(sheet.dataset?.transfer)===guideLatest(g)?.id)
   sheet.innerHTML=guidePanel(g,true)
@@ -274,16 +286,17 @@ function paintGuidance(g){
 let guideEnabling=false
 async function guideEnable(){
  const g=goal()
- if(!guideEligible(g)||guideStates.has(g.id)||guideEnabling)return
+ if(!guideEligible(g)||guideStates.has(g.id)&&!guideStates.get(g.id).once||guideEnabling)return
  guideEnabling=true
  const scope=aiOperationScope(g)
  try{
+  const previous=guideStates.get(g.id)
   const accepted=await invoke('guideEnable',{goal:g.id,question:guideContext(g)})
   if(!accepted)return
   if(goal()!==g||!guideEligible(g)||scope!==aiOperationScope(g)){
    invoke('guideDisable',{goal:g.id}).catch(()=>{});return
   }
-  guideStates.set(g.id,{scope:null,running:false,result:null,error:false})
+  guideStates.set(g.id,{scope:null,running:false,result:null,error:false,notesKey:previous?.notesKey,notes:previous?.notes||[]})
   paintGuidance(g)
   guideTick(g)
  }finally{guideEnabling=false}
@@ -300,6 +313,8 @@ function guideRetry(){
 function guideCanSend(g){
  if(!guideEligible(g)||!guideVisible||tab!=='today')return false
  if(!D.open)return true
+ const summary=$('#outcomeGuide')
+ if(summary?.dataset?.event&&summary.dataset.event===latestPublicResult(g)?.id)return true
  const sheet=$('#receiptGuide')
  return !!sheet?.dataset?.transfer&&Number(sheet.dataset.transfer)===guideLatest(g)?.id
 }
@@ -307,7 +322,7 @@ async function guideTick(g){
  const st=guideStates.get(g?.id)
  if(!st||!guideCanSend(g)||st.running)return
  const scope=aiOperationScope(g)
- if(st.scope===scope)return
+ if(st.scope===scope||st.once&&st.scope!==null)return
  if(st.notesKey!==guideSessionKey(g)){st.notesKey=guideSessionKey(g);st.notes=[]}
  if(st.skipScope!==scope)st.skip=[]
  st.scope=scope;st.result=null;st.error=false;st.running=true
@@ -315,20 +330,25 @@ async function guideTick(g){
  const allowed=access.allowed.filter(k=>!st.skip.includes(k))
  paintGuidance(g)
  try{
-  const result=await invoke('guide',{...fieldContext(g),question:guideContext(g,access,st),allowed})
+  const result=await invoke(st.once?'ai':'guide',{...fieldContext(g),...(st.once?{focus:true}:{}),question:guideContext(g,access,st),allowed})
   if(guideStates.get(g.id)!==st||!guideEligible(g))return
-  if(goal()!==g||scope!==aiOperationScope(g)||!guideVisible){st.scope=null;return}
+  if(goal()!==g||scope!==aiOperationScope(g)||!guideVisible){
+   if(st.once)guideStates.delete(g.id)
+   else st.scope=null
+   return
+  }
+  if(!result&&st.once){guideStates.delete(g.id);paintGuidance(g);return}
   if(!result||typeof result.decision!=='string'||!result.decision.trim()){st.error=true;return}
   const choices=aiOperationChoices(result.recommendations).filter(r=>r.phase==='possible'||!st.skip.includes(r.operationId))
    .map(r=>r.alternativeId&&r.phase==='current'&&!allowed.includes(r.alternativeId)?{...r,alternativeId:''}:r)
   st.result={decision:result.decision,recommendations:choices,nextQuestion:guideText(result.nextQuestion,220),jev:result.jev}
  }catch(_){
-  if(guideStates.get(g.id)===st){st.error=true;if(!guideVisible)st.scope=null}
+  if(guideStates.get(g.id)===st){st.error=true;if(!guideVisible&&!st.once)st.scope=null}
  }finally{
   st.running=false
   if(guideStates.get(g.id)===st&&goal()===g){
    paintGuidance(g)
-   if(guideCanSend(g)&&st.scope!==aiOperationScope(g))guideTick(g)
+   if(!st.once&&guideCanSend(g)&&st.scope!==aiOperationScope(g))guideTick(g)
   }
  }
 }

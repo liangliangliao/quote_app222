@@ -21,7 +21,7 @@ const workName=id=>modules[id-1]?.[0]||'知行'
 const workReady=g=>!!g&&fieldEnabled(g)&&!g.sourceWarning
 const workCtx=g=>({...fieldContext(g)})
 const workCurrent=ctx=>workReady(goal())&&fieldCurrent(ctx)
-const workEvents=g=>g.events.filter(e=>e.transfer&&e.rev===g.rev&&e.act===g.act.id&&e.actionName===g.act.name&&sameObject(g,e))
+const workEvents=g=>g.events.filter(e=>e.transfer&&!e.withdrawn&&e.rev===g.rev&&e.act===g.act.id&&e.actionName===g.act.name&&sameObject(g,e))
 const workGet=id=>workEvents(goal()).find(e=>e.transfer.id===Number(id))
 const workCmd=(id,source)=>'handoff:'+workPrimary(id)+(source?'@'+source:'')
 const workLabel=(id,source)=>btn(esc(workTitles[id]),workCmd(id,source),'soft min')
@@ -88,15 +88,20 @@ function orderedReceiptOps(g,r,keys){
  const next=workExactContinuation(g,r)
  return [...new Set([next,...keys].filter(k=>k&&Number(k.split('.')[0])!==r.module))].slice(0,3)
 }
+const workStopped=r=>['pause','exit'].includes(r.data?.choice)||['EXIT','OBSERVE'].includes(r.data?.decision)
 function workReceiptOps(g,r){
  const stage=workStage(g),d=r.data||{}
- if(['paused','ended','done','wait','pending','verify'].includes(stage.key))return []
+ if(workStopped(r)||d.feedbackSaved===true||['paused','ended','done','wait','pending','verify','capacity','decision'].includes(stage.key))return []
  if(['prereq','window','uncertain'].includes(stage.key)){
   if(r.operation==='37.tree'&&d.status!=='completed')return ['49.2']
   return []
  }
  if(['declined','reject'].includes(stage.key))return r.module===48?[]:['48.6']
  if(r.module===49||r.operation==='37.tree')return [] // structured native transitions below
+ if(r.operation==='35.1'&&d.trialId)return workTrialOpen(g,r)?['46.7']:[]
+ if(r.operation==='35.1'&&['attempted','change'].includes(stage.key))return ['48.6','46.7']
+ if(r.operation==='46.7'&&['attempted','change'].includes(stage.key))return ['42.2','35.1']
+ if(r.operation==='33.2'&&d.prediction)return ['47.2']
  // A received observation is not necessarily an action outcome. Do not
  // manufacture failure or another experiment merely because a record exists.
  if(r.kind==='fact'){
@@ -115,13 +120,111 @@ function workReceiptOps(g,r){
  if(r.kind==='plan'||r.kind==='first'||r.next)return orderedReceiptOps(g,r,[]) // adopt in the original action first
  return stage.ops.filter(k=>Number(k.split('.')[0])!==r.module).slice(0,2)
 }
+// A saved trial is the only receipt that can follow a new action. Its previous
+// observation must never stand in for the new observation entered in 46.7.
+function workTrialOpen(g,r){
+ const d=r.data||{}
+ return r.module===35&&r.operation==='35.1'&&!!d.trialId&&!!d.reviewId&&r.recordId===d.trialId&&!workStopped(r)&&
+  !g.events.some(e=>!e.withdrawn&&e.rev===g.rev&&sameObject(g,e)&&
+    e.transfer?.operation==='46.7'&&e.transfer.data?.feedbackSaved===true&&
+    e.transfer.data.feedback!=='pending'&&e.transfer.data.trialId===d.trialId&&e.transfer.data.reviewId===d.reviewId)
+}
+function workPreviousTrial(g,id=null){
+ const previous=g.act.previous
+ if(!previous||previous===g.act.id||!workReady(g)||!allowedToAct(g)||g.hold||activeHelp(g)||
+    ['paused','ended','done','wait','pending','verify','decision','capacity','declined','reject'].includes(workStage(g).key))return null
+ return g.events.find(e=>e.act===previous&&e.rev===g.rev&&e.stage===g.steps[g.at].name&&sameObject(g,e)&&
+   e.actionName&&!e.withdrawn&&Number.isSafeInteger(e.transfer?.id)&&(id==null||id===e.transfer.id)&&workTrialOpen(g,e.transfer))||null
+}
+
+// Explicit input contracts for local operations. A receipt's narrative, private
+// note or AI hypothesis is never used as a factual outcome. Only the matching
+// typed fields can seed these editable forms.
+function workLocalFields(r){
+ const d=r.data||{},text=v=>typeof v==='string'?v.trim():''
+ const next=text(r.next),observed=text(d.observed),prior=text(d.prior)
+ const change=text(d.change)||text(d.response)||next,check=text(d.check)
+ const fields={}
+ const offer=(keys,x,y,test='')=>{
+  if(x||y)for(const key of keys)fields[key]={x,y,test}
+ }
+ if(workStopped(r)||d.feedbackSaved===true||d.trialId)return fields
+ if(['42.2','42.work','46.7','46.work'].includes(r.operation)&&r.kind==='review'||
+    ['35.1','35.work'].includes(r.operation)&&r.kind==='plan'){
+  if(change&&(observed||prior)){
+   const preferred={42:'42.3',35:'35.2',46:'46.8'}[r.module]
+   offer([preferred,'42.3','35.2','35.4','46.8','46.9'],observed||prior,change,check)
+  }
+ }
+ if(['33.2','33.work','47.2','47.work'].includes(r.operation)&&text(d.prediction)){
+  offer(['47.1','33.1','14.1'],text(d.prediction),change,check)
+ }
+ if([8,9,18,25,35].includes(r.module)&&r.kind==='cue'&&text(d.when)&&text(d.response)){
+  offer(['8.2','25.1'],text(d.when),text(d.response))
+  if(r.module===18)offer(['18.2'],text(d.when),text(d.response))
+ }
+ if(r.operation==='37.tree'&&text(d.need)&&!observed&&d.status!=='completed'){
+  offer(['46.2','51.4'],text(d.need),next,text(d.proof))
+ }
+ if(r.module===2&&r.kind==='condition'&&text(d.scene))offer(['2.1','3.2'],text(d.scene),'')
+ if(r.module===3&&r.kind==='cue'&&text(d.reaction)&&!['declined','unsafe'].includes(d.reaction)){
+  offer(['3.1'],text(d.reaction),text(d.response))
+ }
+ return fields
+}
+// A derived receipt can still contain a private note in a public-looking field.
+// Follow every original id inside this action. A broken lineage or a cycle is
+// not permission to share the derivative with the guide.
+function workSourcePublic(g,r){
+ if(!g?.act||!Number.isSafeInteger(r?.id)||r.id<=0)return false
+ const events=workEvents(g)
+ const privateId=n=>guidePrivate(n)||[19,20,21,52].includes(Number(n))
+ const seen=new Set()
+ let id=r.id
+ while(id!=null){
+  const p=events.find(e=>e.transfer.id===id),t=p?.transfer
+  if(!p||seen.has(id)||p.stage!==g.steps[g.at]?.name||!workTitles[t.module]||
+     typeof t.operation!=='string'||t.module!==Number(t.operation.split('.')[0])||
+     privateId(t.module)||p.chain?.some(privateId)||t.module===37&&t.operation!=='37.tree'||
+     p.reference||p.v2Import)return false
+  seen.add(id)
+  id=t.source
+ }
+ return true
+}
+function workLocalInput(g,key,id,access=guideAvailability(g),manual=false){
+ if(g!==goal()||!workReady(g)||!Number.isSafeInteger(id)||id<=0||access.sourceId!==id)return null
+ const o=goalPathways.describe(key),e=workEvents(g)[0],r=e?.transfer
+ if(!o||workExact(o)||r?.id!==id||!workSourcePublic(g,r))return null
+ const input=workLocalFields(r)[key]
+ if(!input||goalPathways.localBlocker(g)(o))return null
+ // An unadopted plan can be edited manually from the result, never treated by
+ // the guide as an executed action. It grants no review or verification rights.
+ const edit=manual&&(['cue','predict','talk'].includes(o.mode)||key==='35.2')&&
+   ['cue','plan'].includes(r.kind)&&access.direct?.cmd==='workView:'+id&&
+   !g.act.started&&!g.hold&&!unmet(g)&&!v2Blocked(g)&&!isLate(g.act)&&
+   !['partial','confirm','next','verify','pending','wait'].includes(access.stage)&&
+   !g.events.some(t=>t.appliedReceipt===id)
+ if(!access.allowed.includes(key)&&!edit)return null
+ return {id,source:e.id,module:r.module,title:r.title,recordId:r.recordId,...input}
+}
+function workLocalSource(g,id,access=guideAvailability(g)){
+ return workLocalInput(g,id,access.sourceId,access)?.id??null
+}
+function workLocalOptions(g,r){
+ const keys=Object.keys(workLocalFields(r))
+ if(!keys.length)return ''
+ const access=guideAvailability(g)
+ const key=keys.find(k=>workLocalInput(g,k,r.id,access,true))
+ if(!key)return ''
+ return item(describeChoice(key),'带入知行，先编辑再确认。不会改写专项原记录。','pathV2:'+key+'@'+r.id,'pen','sea')
+}
 function workDesk(g){
  if(!workReady(g))return ''
- const flow=workStage(g),list=workEvents(g),latest=list[0]
- const choices=guideAvailability(g).preferred.slice(0,2)
- return `<div class="workDesk"><div class="line wrap"><strong>这一步可以用</strong>${link('关系图','net','layers')}${link('全部专项','workMenu','search')}</div>
-   ${choices.length?'<div class="workChips">'+choices.map(key=>guideLocalChoice(key,g)).join('')+'</div>':
-   '<p class="muted slim">按当前行动继续处理，无须额外开启练习或重复建任务。</p>'}
+ const list=workEvents(g),latest=list[0],trial=workPreviousTrial(g)||
+   (allowedToAct(g)&&!g.hold&&!activeHelp(g)?list.find(e=>e.stage===g.steps[g.at].name&&workTrialOpen(g,e.transfer)):null)
+ return `<div class="workDesk"><div class="line wrap"><strong>当前行动的专项</strong>${isPersonalDay(g)&&guideEligible(g)?'':link('关系图','net','layers')}${link('全部专项','workMenu','search')}</div>
+   ${trial?item('核对上一次试验，填写本次观察',short(trial.transfer.data.check||trial.transfer.title,59),'handoff:46.7@'+trial.transfer.id,'log','sea'):''}
    ${latest?`<div class="workRecent">${item(latest.transfer.title,short(latest.transfer.text,59),'workView:'+latest.transfer.id,'log','sea')}
     ${link('本次行动的回传记录 · '+list.length,'workHistory')}</div>`:''}</div>`
 }
@@ -148,8 +251,10 @@ function workHistory(){
 // The native outbox survives loss of the webview between submit and save.
 // Never assign a late result to whichever goal happens to be visible now.
 function addWork(ctx,r){
- if(!workCurrent(ctx)||!Number.isSafeInteger(r?.id)||!workTitles[r.module]||!r.text||workGet(r.id))return false
- const source=workGet(r.source), ids=source?[source.transfer.module,r.module]:[r.module]
+ if(!workCurrent(ctx)||!Number.isSafeInteger(r?.id)||r.id<=0||!workTitles[r.module]||!r.text||
+    goal().events.some(e=>e.transfer?.id===r.id))return false
+ const source=workGet(r.source)||(r.source&&r.operation==='46.7'?workPreviousTrial(goal(),r.source):null)
+ const ids=source?[source.transfer.module,r.module]:[r.module]
  log('带回结果',workName(r.module)+' · '+r.title,[r.text,r.next&&'可选下一步 · '+r.next,r.data?.note].filter(Boolean).join('\n'),
    {transfer:r,actionName:ctx.name,at:r.at,chain:ids,source:source?.id})
  return true
@@ -177,7 +282,8 @@ async function doWork(k){
  const [op,from]=k.split('@'),id=Number(op.split('.')[0]),g=goal(),source=from?Number(from):null
  if(!workTitles[id]||!workReady(g))return notify('请在 App 里选择一个可用的个人目标。')
  if(workBusy)return
- if(source&&!workGet(source))return fail('请从当前行动重新选择来源。')
+ if(k.includes('@')&&(!/^[^@]+@[1-9]\d*$/.test(k)||!Number.isSafeInteger(source)||
+    !workGet(source)&&!(op==='46.7'&&workPreviousTrial(g,source))))return fail('请从当前行动重新选择来源。')
  if([8,9,58,60].includes(id)&&!['60.5','60.2'].includes(op)&&(!allowedToAct(g)||g.hold||activeHelp(g)||unmet(g)||v2Blocked(g)||isLate(g.act))){
    if(unmet(g))return preflight()
    return show('先核对这次安排',contextBar(g)+item('核实当前情况',focusData(g).why,v2Blocked(g)?'flow:slot':focusData(g).cmd,'clock'))
@@ -226,7 +332,7 @@ function workFollow(r){
 }
 function workFinished(r){
  const d=r.data||{}
- return (r.module===49&&(d.hasFacts||d.status==='CONTRADICTED'))||(r.operation==='37.tree'&&['completed','failed'].includes(d.status))
+ return workStopped(r)||d.feedbackSaved===true||(r.module===49&&(d.hasFacts||d.status==='CONTRADICTED'))||(r.operation==='37.tree'&&['completed','failed'].includes(d.status))
 }
 function canUseWork(g,r){
  if(workFinished(r))return false
@@ -236,6 +342,8 @@ function canUseWork(g,r){
 function workView(id){
  const g=goal(),e=workGet(id)
  if(!e)return fail('当前行动已改变，回传仍在原历程中。')
+ if(pending.pathV2?.transfer||pending.workReceipt)pending={}
+ workDraft=null
  const r=e.transfer,src=workGet(r.source),proposed=r.data?.need||'',others=workReceiptOps(g,r)
  const already=g.events.some(t=>t.appliedReceipt===r.id)
  const candidate=canUseWork(g,r)&&!already
@@ -245,13 +353,13 @@ function workView(id){
    ${r.data?.note?`<p>${esc(r.data.note)}</p>`:''}
    ${r.data?.status==='CONTRADICTED'?hint(esc(r.data.counter||'请重新选择下一步。'),'与预期不符，考虑改道','warn'):r.next&&!workFinished(r)?hint(esc(r.next),'可以这样继续'):''}
    ${r.recordId?`<details class="more"><summary>查看原记录编号</summary><small>${esc(r.recordId)}</small></details>`:''}</div>`
- const follow=workFollow(r)
+ const follow=workFollow(r),local=already?'':workLocalOptions(g,r)
  const action=already?hint('这份结果已采用，保留在本次行动的历程中。'):
    r.kind==='fact'?btn('核对后记为本次观察','workFact:'+r.id,'soft gap'):
    candidate?btn(proposed?'核对前提与核查动作':'核对并调整第一步','workEdit:'+r.id,'primary gap'):
-   r.next&&!workFinished(r)&&['blocked','next'].includes(g.status)&&!g.hold&&!activeHelp(g)&&allowedToAct(g)&&!v2Blocked(g)?
+   !local&&canPlanWork(g,r)?
     btn('带入下一次行动草稿','workNew:'+r.id,'soft gap'):''
- show(r.title,before+action+follow+guideReceiptSlot(g,r)+
+ show(r.title,before+action+follow+local+guideReceiptSlot(g,r)+
    `<p class="muted gap">${proposed?'保存前提不会把它标为已满足。':'带回的内容已保留，行动结果由你确认。'}</p>
    <div class="line wrap gap"><h3>带着结果继续</h3>${link('交给其他专项','workMenu:'+r.id)}</div>
    <div class="workChips">${others.map(key=>workCapability(key,r.id)).join('')}</div>
@@ -260,7 +368,19 @@ function workView(id){
  if(typeof guideTick==='function')guideTick(g)
 }
 let workDraft=null
+function canPlanWork(g,r){
+ return r.next&&!workFinished(r)&&['blocked','next'].includes(g.status)&&!g.hold&&!activeHelp(g)&&allowedToAct(g)&&!v2Blocked(g)
+}
+const workPlanSnapshot=(g,e)=>JSON.stringify([stampScope(g),workCtx(g),g.events[0]?.id,e.id,e.transfer,g.status,g.act.first,g.act.proof])
 function workDispatch(cmd,k){
+ if(cmd==='saveAction'&&pending.workReceipt){
+   const g=goal(),e=workGet(pending.workReceipt.id)
+   if(!workReady(g)||!e||e.stage!==g.steps[g.at].name||!canPlanWork(g,e.transfer)||
+      workPlanSnapshot(g,e)!==pending.workReceipt.snapshot){
+    fail('原行动或专项结果已改变，请重新核对。')
+    return true
+   }
+ }
  if(!['handoff','workView','workMenu','workHistory','workEdit','workApply','workFact','workNew','workBasis'].includes(cmd))return false
  const g=goal(),a=g.act
  if(!workReady(g)){notify('请先切换到可用的个人目标');return true}
@@ -281,8 +401,10 @@ function workDispatch(cmd,k){
     item('交给复盘','对照预期与事实','handoff:42.work@'+r.id,'log')+link('回到原行动','tab:today'))}
    return true
  }
- if(cmd==='workNew'&&r.next&&!workFinished(r)&&!workFinished(r)&&['blocked','next'].includes(g.status)&&!g.hold&&!activeHelp(g)&&allowedToAct(g)&&!v2Blocked(g)){
-   pending={changeBridge:{...stampScope(g),ids:[r.module,9],act:a.id,source:e.id,baseline:a.first||a.name,change:r.next,test:a.proof||g.standard}}
+ if(cmd==='workNew'&&canPlanWork(g,r)){
+   pending={workReceipt:{id:r.id,snapshot:workPlanSnapshot(g,e)},
+    changeBridge:{...stampScope(g),ids:[r.module,9],act:a.id,source:e.id,op:r.operation,label:r.title,
+      baseline:r.data?.prior||a.first||a.name,change:r.next,test:r.data?.check||a.proof||g.standard}}
    nextAct('nextAct',g.status==='next'?g.steps[g.at]?.name:a.name,'带入 · '+r.title)
    if($('#af'))$('#af').value=r.next
    return true

@@ -345,6 +345,17 @@ class _GoalActionPageState extends State<GoalActionPage>
         case 'ai':
           final prompt = m['question'] as String;
           final problem = m['problem'] == true;
+          final focused = !problem && m['focus'] == true;
+          bool isFresh() =>
+              mounted &&
+              widget.active &&
+              generation == epoch &&
+              _foreground &&
+              (!focused || _current(m['goal'] as String, m));
+          if (focused) {
+            await updates;
+            if (!isFresh()) throw StateError('Goal changed');
+          }
           var judgeCapabilities = false;
           final allowed = await showDialog<bool>(
               context: context,
@@ -376,15 +387,18 @@ class _GoalActionPageState extends State<GoalActionPage>
                                 onPressed: () => Navigator.pop(c, true),
                                 child: const Text('确认发送'))
                           ])));
-          if (allowed == true) {
-            result = await services.advise(prompt, problem,
-                judgeCapabilities: judgeCapabilities && !problem,
-                allowed: problem ? null : _choices(m),
-                stillAllowed: () =>
-                    mounted &&
-                    widget.active &&
-                    generation == epoch &&
-                    _foreground);
+          if (allowed == true && isFresh()) {
+            if (focused) {
+              result = await services.guide(prompt,
+                  judgeCapabilities: judgeCapabilities,
+                  allowed: _choices(m) ?? const <String>[],
+                  stillAllowed: isFresh);
+            } else {
+              result = await services.advise(prompt, problem,
+                  judgeCapabilities: judgeCapabilities && !problem,
+                  allowed: problem ? null : _choices(m),
+                  stillAllowed: isFresh);
+            }
           }
         case 'mirror':
           result = await mirrorChoice(context);

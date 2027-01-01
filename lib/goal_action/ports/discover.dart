@@ -58,6 +58,7 @@ import '../../zhixing_tree/zhixing_engines.dart';
 import '../../zhixing_tree/zhixing_knowledge_repository.dart';
 import '../../zhixing_tree/zhixing_models.dart';
 import 'contract.dart';
+import 'review_transfer.dart';
 
 /// 发现之旅提供的窄接口。没有选定的记录不跨模块读取，返回也不代替验收。
 Future<WorkTask?> discoverTask(WorkOrder order) async {
@@ -178,16 +179,37 @@ Future<WorkResult?> _returnPace(WorkOrder o) async {
 WorkTask _reflection(WorkOrder o) {
   final ledger = TalLessonLedger(dao: FpDao(openDatabase: () async => o.db));
   final previous = _id(o);
+  final subject =
+      o.linkId.isEmpty ? DateTime.now().microsecondsSinceEpoch : o.linkId;
   final event = previous.isNotEmpty
       ? previous
-      : 'journey:${o.linkId.isEmpty ? DateTime.now().microsecondsSinceEpoch : o.linkId}';
+      : 'journey:$subject${o.attempt.isEmpty ? "" : ":${o.attempt}"}';
+  final prior = o.fromSource('prior');
+  final prediction = o.fromSource('prediction');
+  final check = prediction.isEmpty ? o.proof : prediction;
+  final change = o.sourceModule == 46 ? o.fromSource('change') : '';
   WorkResult result(TalRecord r) => WorkResult(
         recordId: r.eventId,
         kind: 'review',
         text:
             '${r.observed}｜${r.choice.label}${r.lesson.isEmpty ? "" : " · ${r.lesson}"}',
-        next: r.currentTrial?.action ?? '',
-        data: {'state': r.state.code, 'card': r.cardId},
+        next: [TalChoice.continueGoal, TalChoice.adjust].contains(r.choice)
+            ? r.currentTrial?.action ?? ''
+            : '',
+        data: {
+          'state': r.state.code,
+          'card': r.cardId,
+          'attempt': o.attempt,
+          'choice': r.choice.name,
+          'updated': r.updatedMs,
+          'prior': r.plan,
+          'observed': r.observed,
+          'lesson': r.lesson,
+          'check': r.currentTrial?.check ?? check,
+          'currentTrial': r.currentTrial?.id ?? '',
+          if ([TalChoice.continueGoal, TalChoice.adjust].contains(r.choice))
+            'change': r.currentTrial?.action ?? r.lesson,
+        },
       );
   if (previous.isNotEmpty) {
     return WorkTask(
@@ -196,7 +218,9 @@ WorkTask _reflection(WorkOrder o) {
         fields: const [],
         submit: (_) async {
           final r = await ledger.get(event);
-          if (r == null) throw StateError('原复盘已删除，无法再次引用。');
+          if (r == null ||
+              r.source != 'goal_action' ||
+              r.subjectKey != o.linkId) throw StateError('原复盘已删除或变更，无法再次引用。');
           return result(r);
         });
   }
@@ -206,9 +230,9 @@ WorkTask _reflection(WorkOrder o) {
     writes: true,
     button: '存入复盘并带回',
     fields: [
-      WorkField('plan', '原计划', initial: _action(o)),
+      WorkField('plan', '原计划', initial: prior.isEmpty ? _action(o) : prior),
       WorkField('actual', '实际发生了什么', initial: o.fact),
-      const WorkField('lesson', '哪些经验值得再验证', required: false),
+      WorkField('lesson', '哪些经验值得再验证', initial: change, required: false),
       WorkField('choice', '我现在的选择',
           options: {for (final c in TalChoice.values) c.name: c.label}),
     ],
@@ -216,7 +240,17 @@ WorkTask _reflection(WorkOrder o) {
       final choice = TalChoice.values.byName(v['choice']!);
       try {
         final existing = await ledger.get(event);
-        if (existing != null) return result(existing);
+        if (existing != null) {
+          if (existing.subjectKey != o.linkId ||
+              existing.source != 'goal_action' ||
+              existing.plan != v['plan'] ||
+              existing.observed != v['actual'] ||
+              existing.choice != choice ||
+              existing.lesson != (v['lesson'] ?? '')) {
+            throw StateError('这次尝试的复盘已有变化，请返回核对原卡。');
+          }
+          return result(existing);
+        }
         if (SafetyValve.isCrisis(v['lesson'] ?? ''))
           throw const TalCrisisException();
         await ledger.captureManualEvent(
@@ -426,80 +460,131 @@ WorkTask _selfObservation(WorkOrder o) {
   );
 }
 
-WorkTask _evidence(WorkOrder o) => WorkTask(
-      title: '对照预期复核尝试',
-      description: '调用证据成长的本地复盘引擎。未开始、仍在观察与出现反证分别处理，不自动终止目标。',
-      fields: [
-        WorkField('prediction', '原来预计会看到什么',
-            initial: o.proof.isEmpty ? o.standard : o.proof),
-        WorkField('actual', '已观察到的事实', initial: o.fact),
-        const WorkField('status', '这次发生了什么', options: {
-          'NOT_DONE': '未开始或中止',
-          'OBSERVING': '已行动，仍在观察',
-          'supported': '结果支持预期',
-          'refuted': '结果与预期不符',
-          'unclear': '结果尚不能说明问题'
-        }),
-        const WorkField('safe', '当前做法可撤回且能保留下一轮机会吗',
-            options: {'yes': '可以', 'no': '不可以'}),
-        const WorkField('change', '若要调整，只改哪个条件', required: false),
-      ],
-      submit: (v) async {
-        final status = v['status']!, actual = v['actual']!;
-        final safe = v['safe'] == 'yes',
-            now = DateTime.now().millisecondsSinceEpoch;
-        final trial = RealityTrial(
-          id: o.linkId,
-          status: 'REVIEWED',
-          rawInput: o.goal,
-          facts: [actual],
-          primaryModule: GrowthModule.review,
-          secondaryModules: const [GrowthModule.action],
-          nodeIds: const [],
-          evidenceLevel: 'SELF_REPORT',
-          inference: '',
-          operator: 'REVIEW',
-          actionInstruction: _action(o),
-          completionDefinition: o.standard,
-          prediction: v['prediction']!,
-          probability: 0.5,
-          reviewAtMs: now,
-          riskGate: safe ? 'PASS' : 'STOP',
-          stretchLevel: '',
-          reversible: safe,
-          nextRoundPreserved: safe,
-          createdAtMs: now,
-          updatedAtMs: now,
-          didAction: status != 'NOT_DONE',
-          actualOutcome: actual,
-          resultStatus: switch (status) {
-            'NOT_DONE' || 'OBSERVING' => status,
-            _ => 'DONE'
-          },
-          operatorInputs: {
-            'decision_evidence': actual,
-            'hypothesis_support': status,
-            'proposed_change': v['change'] ?? '',
-            if (status == 'supported') 'outcome_helpful': 'true',
-            if (status == 'refuted') 'outcome_helpful': 'false',
-          },
-        );
-        final review = const EvidenceGrowthReviewEngine().review(trial);
-        return WorkResult(
-            kind: 'review',
-            text: '预期「${trial.prediction}」；实际「$actual」。${review.learning}',
-            next: review.nextChangeOneVariable,
-            data: {'decision': review.decision});
-      },
-    );
+WorkTask _evidence(WorkOrder o) {
+  final transfer = ReviewTransfer(o);
+  final linked = transfer.canReport;
+  final testing = o.sourceModule == 35;
+  final check = o.fromSource('check');
+  final prior = testing ? o.fromSource('response') : o.fromSource('prior');
+  final action = prior.isEmpty ? _action(o) : prior;
+  return WorkTask(
+    writes: linked,
+    title: '对照预期复核尝试',
+    description: linked
+        ? '试验 · ${o.fromSource("when")}，$action。请记录这一次实际看到了什么。核对预期和判断是否有帮助是两件事，只有你选择后才更新原复盘卡。'
+        : '调用证据成长的本地复盘引擎。未开始、仍在观察与出现反证分别处理，不自动终止目标。',
+    fields: [
+      WorkField('prediction', '原来预计会看到什么',
+          initial: check.isNotEmpty
+              ? check
+              : o.proof.isEmpty
+                  ? o.standard
+                  : o.proof),
+      WorkField('actual', '已观察到的事实', initial: testing ? '' : o.fact),
+      const WorkField('status', '这次发生了什么', options: {
+        'NOT_DONE': '未开始或中止',
+        'OBSERVING': '已行动，仍在观察',
+        'supported': '结果支持预期',
+        'refuted': '结果与预期不符',
+        'unclear': '结果尚不能说明问题'
+      }),
+      const WorkField('safe', '当前做法可撤回且能保留下一轮机会吗',
+          options: {'yes': '可以', 'no': '不可以'}),
+      const WorkField('change', '若要调整，只改哪个条件', required: false),
+      const WorkField('feedback', '这次对目标有帮助吗', initial: 'unclear', options: {
+        'helped': '有帮助',
+        'not_helped': '没有帮助',
+        'unclear': '还不清楚',
+        'pending': '仍在观察'
+      }),
+      if (linked)
+        const WorkField('recordFeedback', '记录去向',
+            initial: 'no', options: {'no': '只带回知行', 'yes': '把本次观察和效果写回原复盘卡'}),
+    ],
+    submit: (v) async {
+      final status = v['status']!, actual = v['actual']!;
+      final safe = v['safe'] == 'yes',
+          now = DateTime.now().millisecondsSinceEpoch;
+      final trial = RealityTrial(
+        id: o.linkId,
+        status: 'REVIEWED',
+        rawInput: o.goal,
+        facts: [actual],
+        primaryModule: GrowthModule.review,
+        secondaryModules: const [GrowthModule.action],
+        nodeIds: const [],
+        evidenceLevel: 'SELF_REPORT',
+        inference: '',
+        operator: 'REVIEW',
+        actionInstruction: action,
+        completionDefinition: o.standard,
+        prediction: v['prediction']!,
+        probability: 0.5,
+        reviewAtMs: now,
+        riskGate: safe ? 'PASS' : 'STOP',
+        stretchLevel: '',
+        reversible: safe,
+        nextRoundPreserved: safe,
+        createdAtMs: now,
+        updatedAtMs: now,
+        didAction: status != 'NOT_DONE',
+        actualOutcome: actual,
+        resultStatus: switch (status) {
+          'NOT_DONE' || 'OBSERVING' => status,
+          _ => 'DONE'
+        },
+        operatorInputs: {
+          'decision_evidence': actual,
+          'hypothesis_support': status,
+          'proposed_change': v['change'] ?? '',
+          if (v['feedback'] == 'helped') 'outcome_helpful': 'true',
+          if (v['feedback'] == 'not_helped') 'outcome_helpful': 'false',
+        },
+      );
+      final review = const EvidenceGrowthReviewEngine().review(trial);
+      final save = v['recordFeedback'] == 'yes';
+      if (save) await transfer.report(v);
+      final stop = const {'EXIT', 'OBSERVE'}.contains(review.decision);
+      return WorkResult(
+          kind: 'review',
+          text: '预期「${trial.prediction}」；实际「$actual」。${review.learning}',
+          next: stop ? '' : review.nextChangeOneVariable,
+          data: {
+            'decision': review.decision,
+            'status': status,
+            'prediction': trial.prediction,
+            'observed': actual,
+            'prior': action,
+            // A test of a new method is distinct from the attempt that
+            // prompted it, even if the user kept the same action.
+            'attempt': testing ? '' : o.attempt,
+            'feedback': v['feedback'] ?? 'unclear',
+            'check': trial.prediction,
+            if (!stop) 'change': v['change'] ?? '',
+            if (linked) ...{
+              'reviewId': o.fromSource('reviewId'),
+              'trialId': o.sourceId,
+              'feedbackSaved': save,
+            }
+          });
+    },
+  );
+}
 
 WorkTask _belief(WorkOrder o) => WorkTask(
       title: '核查信念实验',
       description: '用信念导师的本地规则检查绝对化判断和实验难度。原判断不保存，带回可验证的动作及备用办法。',
       fields: [
-        WorkField('thought', '想检验的判断', initial: o.need),
-        WorkField('action', '可观察的实验动作', initial: _action(o)),
-        WorkField('min', '最小版本', initial: o.first),
+        WorkField('thought', '想检验的判断',
+            initial:
+                o.sourceModule == 33 && o.fromSource('prediction').isNotEmpty
+                    ? o.fromSource('prediction')
+                    : o.need),
+        WorkField('action', '可观察的实验动作',
+            initial: o.sourceModule == 33 && o.fromSource('change').isNotEmpty
+                ? o.fromSource('change')
+                : _action(o)),
+        WorkField('min', '最小版本', initial: o.sourceModule == 33 ? '' : o.first),
         const WorkField('backup', '条件不足时的备用动作'),
         const WorkField('difficulty', '难度（1–10）', lines: 1),
         const WorkField('chance', '自己估计的完成机会（0–100）', lines: 1)
@@ -535,7 +620,11 @@ WorkTask _mentor(WorkOrder o) => WorkTask(
       title: '缩小或替换当前步骤',
       description: '向己用本地知识库生成一步草稿，只带回你选的版本和验收依据，不激活旧目标。',
       fields: [
-        WorkField('task', '这次要推进的具体事项', initial: _action(o)),
+        WorkField('task', '这次要推进的具体事项',
+            initial: const {35, 42, 46}.contains(o.sourceModule) &&
+                    o.fromSource('change').isNotEmpty
+                ? o.fromSource('change')
+                : _action(o)),
         WorkField('mode', '要试哪种方式',
             initial: o.operation == '48.6' ? 'alternative' : 'shrink',
             options: const {
