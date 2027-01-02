@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'diary_dao.dart';
 import 'notebook_page.dart';
+import 'entry_editor_page.dart';
 
 class DiaryNotebookListPage extends StatefulWidget {
-  const DiaryNotebookListPage({super.key});
+  const DiaryNotebookListPage({super.key,this.writeAfterCreate=false});
+  final bool writeAfterCreate;
 
   @override
   State<DiaryNotebookListPage> createState() => _DiaryNotebookListPageState();
@@ -35,6 +37,9 @@ class _DiaryNotebookListPageState extends State<DiaryNotebookListPage> {
   void initState() {
     super.initState();
     _init();
+    if (widget.writeAfterCreate) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if(mounted) _create(); });
+    }
   }
 
   Future<void> _init() async {
@@ -64,8 +69,12 @@ class _DiaryNotebookListPageState extends State<DiaryNotebookListPage> {
       ),
     );
     if ((name ?? '').trim().isEmpty) return;
-    await _dao.createNotebook(name!.trim());
-    await _init();
+    final id = await _dao.createNotebook(name!.trim());
+    if (mounted && widget.writeAfterCreate) {
+      await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => EntryEditorPage(notebookId: id, focusAtStart: true)));
+    }
+    if(mounted) await _init();
   }
 
   void _setHighlightNotebook(int notebookId) {

@@ -850,9 +850,14 @@ class _MiGrowthHomePageState extends State<MiGrowthHomePage> {
       add('寻找自己的改变理由', '先不急着行动，看看这件事为什么对你重要。', 'daily_growth', Icons.forum_outlined);
       add('设计一个 3 分钟小步', '当你已经有一点方向时，可以把它变成今天可接触的一小步。', 'habit_change', Icons.flag_outlined);
     }
-    while (candidates.length < 4) {
+    // Only one theme may match an imported action. Adding the same two
+    // deduplicated suggestions in a loop would then block the UI forever.
+    if (candidates.length < 4) {
       add('价值连接', '把行动连接到你真正重视的人、关系、健康、成长或自由。', 'daily_growth', Icons.emoji_objects_outlined);
       add('复盘与调小', '如果之前没有完成，不评判，先找阻碍并把下一步缩小。', 'action_failure', Icons.loop_outlined);
+    }
+    if (candidates.length < 4) {
+      add('寻找自己的改变理由', '先看看这件事为什么对你重要。', 'daily_growth', Icons.forum_outlined);
     }
     return candidates.take(6).toList(growable: false);
   }

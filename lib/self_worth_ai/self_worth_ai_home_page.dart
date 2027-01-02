@@ -434,12 +434,16 @@ $action
         ),
       );
 
-  Widget _moduleGrid() => GridView.builder(
-        padding: const EdgeInsets.all(16),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 360, mainAxisExtent: 244, crossAxisSpacing: 12, mainAxisSpacing: 12),
-        itemCount: _modules.length,
-        itemBuilder: (context, i) => _moduleCard(_modules[i]),
-      );
+  Widget _moduleGrid() => LayoutBuilder(builder: (context, bounds) {
+    final width = bounds.maxWidth - 32;
+    final columns = (width / (MediaQuery.textScalerOf(context).scale(14) * 22)).floor().clamp(1, 3);
+    final size = (width - 12 * (columns - 1)) / columns;
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        for (final m in _modules) SizedBox(width: size, child: _moduleCard(m)),
+      ]),
+    ]);
+  });
 
   Widget _moduleCard(_ModuleSpec m) => Card(
         elevation: 0,
@@ -451,7 +455,7 @@ $action
             Row(children: [Icon(m.icon, color: const Color(0xFF4F46E5)), const SizedBox(width: 8), Expanded(child: Text(m.title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)))]),
             const SizedBox(height: 8),
             Text(m.subtitle, style: const TextStyle(color: Color(0xFF64748B), height: 1.35)),
-            const Spacer(),
+            const SizedBox(height: 8),
             ...m.actions.map((a) => CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,

@@ -32,6 +32,9 @@ class OriginalAction {
       };
 }
 
+/// A prerequisite (unlock, initial picker) was cancelled before entering the page.
+enum OriginalGate { cancelled }
+
 /// Optional direct return from an existing feature. It is always previewed.
 class OriginalResult {
   const OriginalResult(

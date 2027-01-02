@@ -65,6 +65,7 @@ class DiscoverPage extends StatefulWidget {
 
   static Future<bool> unlockDiary(BuildContext context) async {
     try {
+      await AppDatabase.ensureDiaryColumns();
       final db = await AppDatabase.instance();
       final rows = await db.rawQuery("SELECT diary_pin FROM configs WHERE diary_pin IS NOT NULL AND diary_pin != '' ORDER BY id DESC LIMIT 1");
       if (rows.isEmpty) return true;

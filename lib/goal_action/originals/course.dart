@@ -26,6 +26,7 @@ import '../../external_data/todo_goal_dao.dart';
 import '../../external_data/todo_goal_models.dart';
 import '../../external_data/todo_goal_pages.dart';
 import '../../external_data/todo_pages.dart';
+import '../../failure_module/fp_dao.dart';
 import '../../failure_module/pages/fp_concepts_page.dart';
 import '../../failure_module/pages/fp_journal_page.dart';
 import '../../failure_module/pages/fp_learn_page.dart';
@@ -140,6 +141,27 @@ Future<dynamic> _movie(BuildContext c, WorkOrder o) async {
   final movie = await pushOriginal(c, o, const MovieRoleLabSearchHistoryPage());
   if (movie is! MovieRoleLabMovie || !c.mounted) return null;
   return pushOriginal(c, o, MovieRoleLabRolePage(movie: movie));
+}
+
+// Direct navigation bypasses FailureModuleHomePage's normal first-run seed.
+// Load the exact same asset before mounting any of its readers.
+Future<dynamic> _failure(BuildContext context, WorkOrder order, Widget page) {
+  final ready = FpDao(openDatabase: () async => order.db).seedIfNeeded();
+  return pushOriginal(
+      context,
+      order,
+      FutureBuilder<void>(
+          future: ready,
+          builder: (context, s) {
+            if (s.hasError)
+              return Scaffold(
+                  appBar: AppBar(title: const Text('失败与完美主义')),
+                  body: const Center(child: Text('本机练习资料未能加载，请返回后重新打开。')));
+            if (s.connectionState != ConnectionState.done)
+              return const Scaffold(
+                  body: Center(child: CircularProgressIndicator()));
+            return page;
+          }));
 }
 
 final coursePages = <OriginalAction>[
@@ -393,20 +415,20 @@ final coursePages = <OriginalAction>[
   OriginalAction(
       '32.quick',
       '快速练习·3P',
-      (c, o) => pushOriginal(
-          c, o, const FpPracticeRunnerPage(taskId: 'TASK_QUICK_3P')),
+      (c, o) =>
+          _failure(c, o, const FpPracticeRunnerPage(taskId: 'TASK_QUICK_3P')),
       keys: const ['32.1', '32.2'],
       hint: '刚受挫时直接进入三维解释练习'),
   OriginalAction('32.practice', '失败应对练习库',
-      (c, o) => pushOriginal(c, o, const FpPracticePage()),
+      (c, o) => _failure(c, o, const FpPracticePage()),
       keys: const ['32.1', '32.4'], hint: '按具体卡点选择练习'),
-  OriginalAction('32.journal', '失败练习日志',
-      (c, o) => pushOriginal(c, o, const FpJournalPage()),
+  OriginalAction(
+      '32.journal', '失败练习日志', (c, o) => _failure(c, o, const FpJournalPage()),
       keys: const ['32.3', '32.5'], hint: '核对先前的预测和真实观察'),
   OriginalAction(
       '32.concepts',
       '完美主义概念',
-      (c, o) => pushOriginal(
+      (c, o) => _failure(
           c,
           o,
           Scaffold(
@@ -417,7 +439,7 @@ final coursePages = <OriginalAction>[
   OriginalAction(
       '32.learn',
       '失败主题课程',
-      (c, o) => pushOriginal(
+      (c, o) => _failure(
           c,
           o,
           Scaffold(

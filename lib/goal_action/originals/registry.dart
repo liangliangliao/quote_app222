@@ -76,6 +76,7 @@ Future<Document?> openOriginal(BuildContext context, Exchange exchange,
       : await OriginalChanges.capture(exchange.db, page.module);
   if (!context.mounted || !current()) return null;
   final returned = await page.open(context, order);
+  if (returned == OriginalGate.cancelled) return null;
   // These three tools explicitly pop an answer. Do not accept filenames,
   // tokens or arbitrary strings returned by unrelated native routes.
   final raw = returned is String && const {1, 2, 3}.contains(page.module)

@@ -33,6 +33,7 @@ import '../../pages/global_music_page.dart';
 import '../../pages/mood_history_detail_page.dart';
 import '../../pages/movie_favorites_page.dart';
 import '../../pages/movie_ranking_page.dart';
+import '../../pages/scale_center_page.dart';
 import '../../pages/scale_detail_page.dart';
 import '../../pages/scale_history_page.dart';
 import '../../pages/space_explorer_page.dart';
@@ -108,12 +109,18 @@ Future<T?> _choose<T>(BuildContext c, String heading, List<T> records,
           ));
 }
 
-Future<dynamic> _reflect(BuildContext c, WorkOrder o, {String? eventId}) =>
+Future<dynamic> _reflect(BuildContext c, WorkOrder o,
+        {String? eventId, bool firstRecord = false}) =>
     pushOriginal(
         c,
         o,
         Scaffold(
-          appBar: AppBar(title: Text(eventId == null ? '记录一次经历' : '继续复盘')),
+          appBar: AppBar(
+              title: Text(firstRecord
+                  ? '先记录一次经历，再复盘或验证'
+                  : eventId == null
+                      ? '记录一次经历'
+                      : '继续复盘')),
           body: SafeArea(
               child: SingleChildScrollView(
                   child: Builder(
@@ -148,6 +155,7 @@ Future<dynamic> _tal(BuildContext c, WorkOrder o, {bool edit = false}) async {
   bool same(Map<String, Object?> row) =>
       o.linkId.isNotEmpty && row['tal_subject_key'] == o.linkId;
   if (!c.mounted) return null;
+  if (rows.isEmpty) return _reflect(c, o, firstRecord: true);
   final selected = await _choose(
       c,
       '选择复盘经历',
@@ -157,7 +165,7 @@ Future<dynamic> _tal(BuildContext c, WorkOrder o, {bool edit = false}) async {
       ],
       (row) => [if (same(row)) '本次行动', row['title'] ?? '未命名经历'].join(' · '),
       '还没有经历，请先记录一次经历。');
-  if (!c.mounted || selected == null) return null;
+  if (!c.mounted || selected == null) return OriginalGate.cancelled;
   final id = selected['tal_event_id'].toString();
   return edit
       ? _reflect(c, o, eventId: id)
@@ -166,16 +174,20 @@ Future<dynamic> _tal(BuildContext c, WorkOrder o, {bool edit = false}) async {
 
 Future<dynamic> _diary(BuildContext c, WorkOrder o,
     {bool write = false}) async {
-  if (!await DiscoverPage.unlockDiary(c) || !c.mounted) return null;
+  if (!await DiscoverPage.unlockDiary(c) || !c.mounted)
+    return OriginalGate.cancelled;
   final dao = DiaryDao();
   await dao.ensureSchema();
   if (!c.mounted) return null;
   if (!write) return pushOriginal(c, o, const DiaryNotebookListPage());
   final books = await dao.listNotebooks();
   if (!c.mounted) return null;
+  if (books.isEmpty)
+    return pushOriginal(
+        c, o, const DiaryNotebookListPage(writeAfterCreate: true));
   final target = await _choose(
       c, '写入哪个日记本', books, (book) => book.name, '请先在「日记本」新建一本日记。');
-  if (target == null || !c.mounted) return null;
+  if (target == null || !c.mounted) return OriginalGate.cancelled;
   return pushOriginal(
       c, o, EntryEditorPage(notebookId: target.id, focusAtStart: true));
 }
@@ -185,6 +197,9 @@ Future<dynamic> _scale(BuildContext c, WorkOrder o,
   const user = 'default_user';
   final scales = await ScaleDao().getScaleSummaries(userId: user);
   if (!c.mounted) return null;
+  if (scales.isEmpty)
+    return pushOriginal(c, o,
+        ScaleCenterPage(importWhenEmpty: true, showHistoryFirst: history));
   final s = await _choose(
       c,
       history ? '查看哪份量表的历史' : '选择测评量表',
@@ -194,7 +209,7 @@ Future<dynamic> _scale(BuildContext c, WorkOrder o,
           .where((s) => s.isNotEmpty)
           .join(' · '),
       '尚无可用的测评量表。');
-  if (!c.mounted || s == null) return null;
+  if (!c.mounted || s == null) return OriginalGate.cancelled;
   return pushOriginal(
       c,
       o,
