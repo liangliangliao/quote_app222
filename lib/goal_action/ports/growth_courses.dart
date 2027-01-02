@@ -370,7 +370,13 @@ WorkTask _testBelief(WorkOrder o) {
             kind: 'plan',
             text: '待验证 · ${v['belief']}\n${t.title}\n观察 · ${v['check']}',
             next: stepsToTry.firstOrNull ?? t.operationalDefinition,
-            data: {'template': t.id, 'criteria': t.successCriteria});
+            data: {
+              'template': t.id,
+              'criteria': t.successCriteria,
+              'prediction': v['belief'],
+              'check': v['check'],
+              'change': stepsToTry.firstOrNull ?? t.operationalDefinition,
+            });
         return _returnRecord(o, v, result, () async {
           final id =
               'actionrun:${t.id}:${DateTime.now().microsecondsSinceEpoch}';
@@ -432,9 +438,21 @@ WorkTask _changeExercise(WorkOrder o) {
     for (final c in ChangeLabSeed.concepts)
       for (final t in c.tasks) t.id: (c, t)
   };
+  final transfer = ReviewTransfer(o);
+  final canPlan = transfer.canPlan;
+  final reviewed = const {42, 46}.contains(o.sourceModule);
+  final fact = reviewed ? o.fromSource('observed') : o.fact;
+  final prior = o.fromSource('prior');
+  final check =
+      o.sourceModule == 46 ? o.fromSource('prediction') : o.fromSource('check');
   return WorkTask(
       title: '改变实验室 · 找到一个可调整的条件',
-      description: '选择匹配的卡点与实验强度。这是一次尝试的草稿。实际试过以后，再通过行为观察或复盘核对。',
+      writes: canPlan,
+      description: [
+        if (fact.isNotEmpty) '上次观察 · $fact',
+        '只改一个条件，试过以后再核对结果。',
+        if (canPlan) '可把试验存回原复盘卡。保存计划不会将行动标记为完成。'
+      ].join('\n'),
       fields: [
         WorkField('task', '卡点与练习', options: {
           for (final e in tasks.entries)
@@ -442,19 +460,49 @@ WorkTask _changeExercise(WorkOrder o) {
                 '${e.value.$1.title} · ${e.value.$2.title}（${e.value.$2.estimatedMinutes}分钟）'
         }),
         WorkField('prior', '想调整的原做法',
-            initial: o.fact.isNotEmpty ? o.fact : _step(o)),
+            initial: prior.isNotEmpty
+                ? prior
+                : o.action.isNotEmpty
+                    ? o.action
+                    : _step(o)),
         WorkField('change', '本次只改变什么？',
-            initial: o.sourceModule != 0 ? o.first : ''),
-        WorkField('check', '如何核对改变的效果', initial: o.proof)
+            initial: reviewed
+                ? o.fromSource('change')
+                : o.sourceModule != 0
+                    ? o.first
+                    : ''),
+        WorkField('check', '如何核对改变的效果',
+            initial: check.isEmpty ? o.proof : check),
+        if (canPlan) ...[
+          WorkField('when', '何时试验',
+              required: false,
+              initial: [o.date, o.time].where((s) => s.isNotEmpty).join(' ')),
+          const WorkField('recordTrial', '记录去向',
+              initial: 'no', options: {'no': '只带回知行', 'yes': '保存为这张复盘卡的下一次试验'})
+        ]
       ],
       submit: (v) async {
         final (c, t) = tasks[v['task']]!;
+        final trial = v['recordTrial'] == 'yes' ? await transfer.plan(v) : null;
         return WorkResult(
             kind: 'plan',
+            recordId: trial?.id ?? '',
             text:
-                '${c.oneLineSummary}\n原做法 · ${v['prior']}\n核对 · ${v['check']}\n困难时 · ${t.fallbackHint}',
-            next: '${v['change']}。${t.instructions}',
-            data: {'task': t.id, 'concept': c.id});
+                '${c.oneLineSummary}\n原做法 · ${v['prior']}\n练习 · ${t.instructions}\n核对 · ${v['check']}\n困难时 · ${t.fallbackHint}',
+            next: v['change']!,
+            data: {
+              'task': t.id,
+              'concept': c.id,
+              'prior': v['prior'],
+              'change': v['change'],
+              'response': v['change'],
+              'check': v['check'],
+              if (canPlan) 'when': v['when'] ?? '',
+              if (trial != null) ...{
+                'trialId': trial.id,
+                'reviewId': o.sourceId
+              }
+            });
       });
 }
 

@@ -373,7 +373,9 @@ List<MapEntry<String, String>> _buildLoopReviewDisplaySections(GoalSettingReview
 }
 
 class GoalSettingModuleHomePage extends StatefulWidget {
-  const GoalSettingModuleHomePage({super.key});
+  const GoalSettingModuleHomePage({super.key, this.initialTab = 0, this.initialProblem = ''});
+  final int initialTab;
+  final String initialProblem;
 
   @override
   State<GoalSettingModuleHomePage> createState() => _GoalSettingModuleHomePageState();
@@ -383,7 +385,7 @@ class _GoalSettingModuleHomePageState extends State<GoalSettingModuleHomePage> {
   final GoalSettingDao _dao = GoalSettingDao();
   final GoalSettingAiService _ai = GoalSettingAiService();
 
-  int _idx = 0;
+  late int _idx = widget.initialTab.clamp(0, 5).toInt();
   bool _loading = true;
   List<GoalSettingAction> _actions = <GoalSettingAction>[];
   List<GoalSettingReview> _reviews = <GoalSettingReview>[];
@@ -594,7 +596,7 @@ class _GoalSettingModuleHomePageState extends State<GoalSettingModuleHomePage> {
         onOpenSegment: _openSegment,
       ),
       _LibraryPage(done: _done, onOpenSegment: _openSegment),
-      _DiagnosisPage(persona: _persona, onOpenSegment: _openSegment),
+      _DiagnosisPage(initialProblem: widget.initialProblem, persona: _persona, onOpenSegment: _openSegment),
       _ActionPage(actions: _actions, onOpenAction: _openAction),
       _WorldPage(world: _world, onOpenSegment: _openSegment),
       _ReviewPage(reviews: _reviews, onOpenReview: _openReview, onDeleteReview: _deleteReview, onClearReviews: _clearReviews),
@@ -859,7 +861,8 @@ class _LibraryPageState extends State<_LibraryPage> {
 class _DiagnosisPage extends StatefulWidget {
   final GoalSettingPersonaProfile? persona;
   final Future<void> Function(GoalSettingSegment segment) onOpenSegment;
-  const _DiagnosisPage({required this.persona, required this.onOpenSegment});
+  final String initialProblem;
+  const _DiagnosisPage({required this.initialProblem, required this.persona, required this.onOpenSegment});
 
   @override
   State<_DiagnosisPage> createState() => _DiagnosisPageState();
@@ -872,7 +875,7 @@ class _DiagnosisPageState extends State<_DiagnosisPage> {
   @override
   void initState() {
     super.initState();
-    final seed = widget.persona?.currentProblem ?? '';
+    final seed = widget.initialProblem.trim().isNotEmpty ? widget.initialProblem : widget.persona?.currentProblem ?? '';
     if (seed.trim().isNotEmpty) {
       _ctrl.text = seed;
       _run();

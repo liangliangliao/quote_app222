@@ -113,7 +113,14 @@ class SelfDeterminationGrowthEngine {
 }
 
 class SelfDeterminationGrowthHomePage extends StatefulWidget {
-  const SelfDeterminationGrowthHomePage({super.key});
+  const SelfDeterminationGrowthHomePage({super.key,
+    this.initialTab = 0,
+    this.initialGoal = '',
+    this.initialInput = '',
+  });
+  final int initialTab;
+  final String initialGoal;
+  final String initialInput;
 
   @override
   State<SelfDeterminationGrowthHomePage> createState() => _SelfDeterminationGrowthHomePageState();
@@ -132,6 +139,13 @@ class _SelfDeterminationGrowthHomePageState extends State<SelfDeterminationGrowt
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab.clamp(0, 5);
+    if (widget.initialGoal.isNotEmpty) {
+      _goal.text = widget.initialGoal;
+      _reason.clear();
+      _identity.clear();
+      _coachInput.text = widget.initialInput;
+    }
     _analysis = SelfDeterminationGrowthEngine.analyzeGoal(goal: _goal.text, reason: _reason.text, identity: _identity.text);
   }
 
@@ -222,6 +236,11 @@ class _SelfDeterminationGrowthHomePageState extends State<SelfDeterminationGrowt
         _section('当前动机类型', _analysis.stage.label),
         _section('自主整合型重构', _analysis.reconstructedGoal),
         _section('最小行动', _analysis.minimumAction),
+        if (widget.initialGoal.isNotEmpty)
+          FilledButton(
+            onPressed: () => Navigator.pop(context, _analysis.minimumAction),
+            child: const Text('带回这项最小行动'),
+          ),
         _chips('能力树', _analysis.abilityTree),
         if (_analysis.signals.isNotEmpty) _chips('诊断信号', _analysis.signals),
       ]);

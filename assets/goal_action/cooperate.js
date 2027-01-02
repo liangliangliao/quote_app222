@@ -177,13 +177,20 @@ function fitting(d,g){
  return `<div class="tailor"><b>用我的实际情况调整</b>${showSource(i)}<details><summary>其他切入点</summary>${other.map(showSource).join('')}</details></div>`
 }
 function recordBridge(g,b,summary,source){
- let e=log('应用到行动',b.label,summary,{chain:b.ids,source,fromAction:b.act||g.act.id,guided:true})
+ const relation=b.op&&typeof goalPathways!=='undefined'?goalPathways.relation(b.op):null
+ let e=log('应用到行动',b.label,summary,{chain:b.ids,source,fromAction:b.act||g.act.id,guided:true,
+  ...(b.op?{operation:b.op}:{}),...(relation?{intendedReceiver:relation.targetKey}:{} )})
  return e
+}
+function actualOperationTrail(g,e){
+ const r=goalPathways.relation(e.operation), next=goalPathways.continueApplied(g,e)
+ return '<small>实际操作 '+esc(e.operation)+(r?' · 下一候选 '+esc(r.targetTitle)+'（尚未执行）':'')+'</small>'+
+   (next?'<div>'+link('沿当前行动继续 · '+esc(next.targetTitle),'pathV2:'+next.targetKey)+'</div>':'')
 }
 function actualLinks(g){
  let rows=g.events.filter(e=>e.chain).slice(0,6)
  return `<section class="panel gap prooftrail"><div class="line wrap"><h2>哪些记录改变了计划</h2>${link('完整历程','tab:log')}</div>
- ${rows.length?rows.map(e=>`<article><div class="line wrap"><b>${esc(e.what)}</b><small>${esc(stamp(e.at))} · 计划 v${e.rev}</small></div>${pathOf(e.chain)}<p>${esc(e.note)}</p></article>`).join(''):'<p class="muted slim">确认计划、应用办法或验证改变后，这里保留实际输入和去向。</p>'}</section>`
+ ${rows.length?rows.map(e=>`<article><div class="line wrap"><b>${esc(e.what)}</b><small>${esc(stamp(e.at))} · 计划 v${e.rev}</small></div>${pathOf(e.chain)}${e.operation?actualOperationTrail(g,e):''}<p>${esc(e.note)}</p></article>`).join(''):'<p class="muted slim">确认计划、应用办法或验证改变后，这里保留实际输入和去向。</p>'}</section>`
 }
 function todayAssist(g){
  if(!allowedToAct(g)||activeHelp(g)||g.hold?.act===g.act.id||unmet(g)||disposition(g))return ''
@@ -342,10 +349,11 @@ function bindChange(g,a){
  const b=pending.changeBridge
  if(!b||!sameStage(g,b)||edge(35)!==40)return
  const change=a.first||b.change
+ if(b.trialSource&&a.first===b.change&&a.proof===b.test)a.trialSource=b.trialSource
  // Edited instructions are a new local experiment, not evidence for the old trial.
  const tal=b.tal?.original===change&&a.name===b.targetName?b.tal:undefined
  if(b.reference){a.reference=b.reference;log('选择知识实践',b.reference.title,b.reference.source+' · '+change,{reference:b.reference})}
- const x={id:uid(),act:b.act,appliedTo:a.id,tal,change,test:b.test,k:b.k||'change',feedback:'',source:b.source,lessonId:b.lessonId}
+ const x={id:uid(),act:b.act,appliedTo:a.id,tal,change,test:b.trialSource?(a.proof||a.name):b.test,k:b.k||'change',feedback:'',source:b.source,lessonId:b.lessonId}
  g.experiments.unshift(x)
  recordBridge(g,b,'原来 · '+b.baseline+'。改为 · '+change+'。验证 · '+x.test,b.source)
 }

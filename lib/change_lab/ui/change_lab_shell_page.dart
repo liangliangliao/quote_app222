@@ -19,7 +19,9 @@ import 'mirror_world_scene_page.dart';
 import 'widgets/section_card.dart';
 
 class ChangeLabShellPage extends StatefulWidget {
-  const ChangeLabShellPage({super.key});
+  const ChangeLabShellPage({super.key, this.initialTab = 0, this.entry = ''});
+  final int initialTab;
+  final String entry;
 
   @override
   State<ChangeLabShellPage> createState() => _ChangeLabShellPageState();
@@ -27,7 +29,7 @@ class ChangeLabShellPage extends StatefulWidget {
 
 class _ChangeLabShellPageState extends State<ChangeLabShellPage> with WidgetsBindingObserver {
   late final ChangeLabController controller;
-  int currentIndex = 0;
+  late int currentIndex = widget.initialTab.clamp(0, 4).toInt();
   String? _presentingRewardId;
 
   void _presentRewardDialogIfNeeded() {
@@ -141,6 +143,20 @@ class _ChangeLabShellPageState extends State<ChangeLabShellPage> with WidgetsBin
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
+        if (widget.entry.isNotEmpty) {
+          if (!controller.isInitialized && controller.isLoading) {
+            return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          }
+          switch (widget.entry) {
+            case 'diagnose': return ChangeDiagnosisPage(controller: controller);
+            case 'weekly': return ChangeWeeklyPlanPage(controller: controller);
+            case 'timeline': return ChangeGrowthTimelinePage(controller: controller);
+            case 'coach': return ChangeAiCoachPage(controller: controller);
+            case 'course': return ChangeCourseReaderPage(controller: controller);
+            case 'review': return ChangeCourseReviewPage(controller: controller);
+            case 'reminders': return ChangeReminderCenterPage(controller: controller);
+          }
+        }
         _presentRewardDialogIfNeeded();
         return Scaffold(
           backgroundColor: const Color(0xFFF4F2F8),

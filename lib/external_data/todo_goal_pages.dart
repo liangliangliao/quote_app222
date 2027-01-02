@@ -261,7 +261,10 @@ Future<void> _recordProblemNodeEffortWithDialog({
 
 
 class TodoGoalHomePage extends StatefulWidget {
-  const TodoGoalHomePage({super.key, this.initialTaskId, this.goalDao});
+  const TodoGoalHomePage({super.key, this.initialTaskId, this.goalDao, this.initialTab = 0, this.initialTitle = '', this.initialBody = ''});
+  final int initialTab;
+  final String initialTitle;
+  final String initialBody;
   final String? initialTaskId;
   final TodoGoalDao? goalDao;
 
@@ -295,7 +298,9 @@ class _TodoGoalHomePageState extends State<TodoGoalHomePage> with SingleTickerPr
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 10, vsync: this);
+    _manualGoalTitleCtrl.text = widget.initialTitle;
+    _manualGoalBodyCtrl.text = widget.initialBody;
+    _tabController = TabController(length: 10, initialIndex: widget.initialTab.clamp(0, 9).toInt(), vsync: this);
     _load().then((_) async {
       final id = widget.initialTaskId;
       if (id != null && id.trim().isNotEmpty) {
@@ -794,12 +799,14 @@ ${quote.translation}
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
         children: [
+          if (widget.initialTitle.isEmpty) ...[
           const _GoalHeroCard(),
           const SizedBox(height: 12),
           _ContextualQuoteCard(momentTitle: '转化前提示', momentKey: 'transform', quote: todoGoalQuoteForMoment('transform'), actionText: todoGoalQuoteActionForMoment('transform')),
           const SizedBox(height: 12),
           const _TransformPracticeCard(),
           const SizedBox(height: 12),
+          ],
           _ManualGoalInputCard(
             titleCtrl: _manualGoalTitleCtrl,
             bodyCtrl: _manualGoalBodyCtrl,
@@ -1065,8 +1072,90 @@ class _WillCenterLine extends StatelessWidget {
       );
 }
 
+/// A local, user-confirmed prerequisite. Does not start AI analysis or cloud sync.
+class TodoGoalTreeEntry {
+  const TodoGoalTreeEntry({
+    required this.title,
+    required this.action,
+    required this.need,
+    required this.first,
+    required this.proof,
+    required this.save,
+  });
+  final String title, action, need, first, proof;
+  final Future<void> Function(Map<String, String> values) save;
+}
+
+class _PrerequisiteEditor extends StatefulWidget {
+  const _PrerequisiteEditor({required this.entry, required this.onSaved, this.append = false});
+  final TodoGoalTreeEntry entry;
+  final FutureOr<void> Function() onSaved;
+  final bool append;
+  @override
+  State<_PrerequisiteEditor> createState() => _PrerequisiteEditorState();
+}
+
+class _PrerequisiteEditorState extends State<_PrerequisiteEditor> {
+  final _form = GlobalKey<FormState>();
+  final _values = <String, String>{};
+  bool _saving = false;
+  String _error = '';
+
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    _form.currentState!.save();
+    setState(() { _saving = true; _error = ''; });
+    try {
+      await widget.entry.save(_values);
+      if (mounted) await widget.onSaved();
+    } catch (error) {
+      if (mounted) setState(() => _error = error is StateError ? error.message : '保存失败，请稍后重试。');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    Widget field(String id, String label, String initial) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: TextFormField(
+        key: ValueKey('prerequisite.$id'),
+        enabled: !_saving,
+        initialValue: widget.append ? '' : initial,
+        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+        maxLines: 2,
+        validator: (value) => (value ?? '').trim().isEmpty ? '请填写$label' : null,
+        onSaved: (value) => _values[id] = value!.trim(),
+      ),
+    );
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Form(
+        key: _form,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(entry.title, style: Theme.of(context).textTheme.titleLarge),
+          if (entry.action != entry.title) Text(entry.action),
+          const SizedBox(height: 12),
+          const Text('先核对会影响行动的条件。保存到本机问题树后，可继续分解或带回一个节点。'),
+          field('need', '必须核实的前提', entry.need),
+          field('next', '核查动作', entry.first),
+          field('where', '在哪儿核查', ''),
+          field('proof', '需要的证据', entry.proof),
+          if (_error.isNotEmpty) Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          FilledButton(onPressed: _saving ? null : _save, child: const Text('保存并查看问题树')),
+        ]),
+      ),
+    );
+  }
+}
+
 class TodoGoalDetailPage extends StatefulWidget {
-  const TodoGoalDetailPage({super.key, required this.goalId});
+  const TodoGoalDetailPage({super.key, required this.goalId, this.treeEntry, this.goalDao});
+  final TodoGoalTreeEntry? treeEntry;
+  final TodoGoalDao? goalDao;
+  bool get focusTree => treeEntry != null;
   final String goalId;
 
   @override
@@ -1074,7 +1163,7 @@ class TodoGoalDetailPage extends StatefulWidget {
 }
 
 class _TodoGoalDetailPageState extends State<TodoGoalDetailPage> {
-  final _goalDao = TodoGoalDao();
+  late final _goalDao = widget.goalDao ?? TodoGoalDao();
   final _todoDao = TodoDao();
   final _ai = TodoGoalAiService();
   TodoGoalProfile? _goal;
@@ -1638,7 +1727,7 @@ class _TodoGoalDetailPageState extends State<TodoGoalDetailPage> {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        title: const Text('目标详情'),
+        title: Text(widget.focusTree ? '问题树 · 必要前提' : '目标详情'),
         bottom: _solutionGenerationStatus.isEmpty
             ? null
             : PreferredSize(
@@ -1655,12 +1744,36 @@ class _TodoGoalDetailPageState extends State<TodoGoalDetailPage> {
                 ),
               ),
         actions: [
+          if (widget.focusTree && goal != null)
+            IconButton(
+              tooltip: '新增核查节点',
+              onPressed: _busy ? null : () async {
+                await Navigator.of(context).push<void>(MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('新增核查节点')),
+                    body: _PrerequisiteEditor(
+                      entry: widget.treeEntry!,
+                      append: true,
+                      onSaved: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                ));
+                if (mounted) await _load();
+              },
+              icon: const Icon(Icons.add_task_outlined),
+            ),
+          if (!widget.focusTree) ...[
           IconButton(onPressed: _busy || _sourceTask == null ? null : _reanalyze, tooltip: 'AI 重新分析目标卡', icon: const Icon(Icons.auto_awesome)),
           IconButton(onPressed: _busy || _sourceTask == null ? null : _generateProblemSolutions, tooltip: '生成三条路线概览', icon: const Icon(Icons.account_tree_outlined)),
           IconButton(onPressed: _busy ? null : _addTinyStep, tooltip: '新增最小行动', icon: const Icon(Icons.add_task_outlined)),
+          ],
+          if (!widget.focusTree || goal != null)
           PopupMenuButton<String>(
             tooltip: '调整目标',
             onSelected: (value) {
+              if (value == 'analyze' && !_busy) _reanalyze();
+              if (value == 'routes' && !_busy) _generateProblemSolutions();
+              if (value == 'step' && !_busy) _addTinyStep();
               if (value == 'align') _editGoalAlignment();
               if (value == 'regret') _showPathRegretDialog();
               if (value == 'pause') _setGoalStatus('paused');
@@ -1668,6 +1781,11 @@ class _TodoGoalDetailPageState extends State<TodoGoalDetailPage> {
               if (value == 'archive') _setGoalStatus('archived');
             },
             itemBuilder: (_) => [
+              if(widget.focusTree)...[
+                PopupMenuItem(enabled: !_busy && _sourceTask != null, value: 'analyze', child: const Text('AI 重新分析目标卡')),
+                PopupMenuItem(enabled: !_busy && _sourceTask != null, value: 'routes', child: const Text('生成三条路线概览')),
+                PopupMenuItem(enabled: !_busy, value: 'step', child: const Text('新增最小行动')),
+              ],
               const PopupMenuItem(value: 'align', child: Text('重新绑定价值与过程')),
               const PopupMenuItem(value: 'regret', child: Text('路径后悔疏导')),
               PopupMenuItem(value: goal?.status == 'paused' ? 'resume' : 'pause', child: Text(goal?.status == 'paused' ? '恢复目标' : '暂停目标')),
@@ -1686,10 +1804,23 @@ class _TodoGoalDetailPageState extends State<TodoGoalDetailPage> {
                   ),
                 )
               : goal == null
-                  ? const Center(child: Text('目标不存在或已删除。'))
+                  ? widget.treeEntry == null
+                      ? const Center(child: Text('目标不存在或已删除。'))
+                      : _PrerequisiteEditor(entry: widget.treeEntry!, onSaved: _load)
                   : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
                   children: [
+                    if (widget.focusTree)
+                      for (final node in _selectedNodes.where((n) => n.parentNodeId.isNotEmpty))
+                        ListTile(
+                          title: Text(node.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(node.displayAction, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          trailing: TextButton(
+                            onPressed: () => Navigator.pop(context, node),
+                            child: const Text('带回知行'),
+                          ),
+                        ),
+                    if (!widget.focusTree) ...[
                     _GoalDetailHeader(goal: goal),
                     const SizedBox(height: 12),
                     _FourLayerGoalCard(goal: goal),
@@ -1712,6 +1843,7 @@ class _TodoGoalDetailPageState extends State<TodoGoalDetailPage> {
                       onOpen: _openWillCenter,
                     ),
                     const SizedBox(height: 12),
+                    ],
                     _SolutionPlanBoard(
                       goalTitle: goal.goalTitle,
                       plans: _solutionPlans,

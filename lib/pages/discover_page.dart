@@ -65,6 +65,7 @@ class DiscoverPage extends StatefulWidget {
 
   static Future<bool> unlockDiary(BuildContext context) async {
     try {
+      await AppDatabase.ensureDiaryColumns();
       final db = await AppDatabase.instance();
       final rows = await db.rawQuery("SELECT diary_pin FROM configs WHERE diary_pin IS NOT NULL AND diary_pin != '' ORDER BY id DESC LIMIT 1");
       if (rows.isEmpty) return true;
@@ -2744,7 +2745,8 @@ class QuestionnaireScalePage extends StatelessWidget {
 
 
 class VisionGoalPage extends StatefulWidget {
-  const VisionGoalPage({super.key});
+  const VisionGoalPage({super.key, this.initialSection = '', this.initialGoal = '', this.initialPlan = ''});
+  final String initialSection, initialGoal, initialPlan;
 
   @override
   State<VisionGoalPage> createState() => _VisionGoalPageState();
@@ -2756,6 +2758,11 @@ class VisionGoalPage extends StatefulWidget {
 /// - 规则：情境触发配置（步骤3）
 /// - 底部：开始专注 / 查看未完成钩子 + 反思（步骤4~6）
 class _VisionGoalPageState extends State<VisionGoalPage> {
+  final _requestedSection = GlobalKey();
+  bool _didOpenSection = false;
+  Widget _section(String name, Widget child) => widget.initialSection == name
+      ? KeyedSubtree(key: _requestedSection, child: child)
+      : child;
   bool _geoEnabled = false;
   // 当尝试开启地点规则但尚未添加任何地点时，用此标志显示错误提示。
   bool _geoEnableError = false;
@@ -3010,6 +3017,21 @@ class _VisionGoalPageState extends State<VisionGoalPage> {
       _woopOutcomeCtrl.text = (woop['outcome'] ?? '').toString();
       _woopObstaclesCtrl.text = (woop['obstacles'] ?? '').toString();
       _woopPlanCtrl.text = (woop['plan'] ?? '').toString();
+    }
+    if (!_didOpenSection && widget.initialSection.isNotEmpty) {
+      // Keep an existing vision and its plan intact. Seed only blank forms.
+      if (goal == null) _titleCtrl.text = widget.initialGoal;
+      if (woop == null && widget.initialSection == 'woop' &&
+          (goal == null || goal['title'] == widget.initialGoal)) {
+        _woopWishCtrl.text = widget.initialGoal;
+        _woopPlanCtrl.text = widget.initialPlan;
+      }
+      if (goal == null) return;
+      _didOpenSection = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _requestedSection.currentContext;
+        if (mounted && target != null) Scrollable.ensureVisible(target);
+      });
     }
   }
 
@@ -3448,17 +3470,17 @@ class _VisionGoalPageState extends State<VisionGoalPage> {
           children: [
             _buildGoalCard(),
             const SizedBox(height: 16),
-            _buildWoopCard(),
+            _section('woop', _buildWoopCard()),
             const SizedBox(height: 16),
-            _buildTriggerHintCard(),
+            _section('trigger', _buildTriggerHintCard()),
             const SizedBox(height: 16),
             _buildThoughtStatsCard(),
             const SizedBox(height: 16),
             _buildHookCard(),
             if (_latestHook != null) const SizedBox(height: 16),
-            _buildStatsPanelCard(),
+            _section('stats', _buildStatsPanelCard()),
             const SizedBox(height: 16),
-            _buildReflectionCard(),
+            _section('reflection', _buildReflectionCard()),
             const SizedBox(height: 80),
           ],
         ),
@@ -4964,14 +4986,15 @@ class _VisionGoalPageState extends State<VisionGoalPage> {
 
 class VisionFocusPreparePage extends StatefulWidget {
   final Map<String, dynamic> goal;
-  const VisionFocusPreparePage({super.key, required this.goal});
+  const VisionFocusPreparePage({super.key, required this.goal, this.initialTask = ''});
+  final String initialTask;
 
   @override
   State<VisionFocusPreparePage> createState() => _VisionFocusPreparePageState();
 }
 
 class _VisionFocusPreparePageState extends State<VisionFocusPreparePage> {
-  final TextEditingController _taskCtrl = TextEditingController();
+  late final _taskCtrl = TextEditingController(text: widget.initialTask);
   int _minutes = 25;
   bool _starting = false;
 
@@ -5069,6 +5092,7 @@ class _VisionFocusPreparePageState extends State<VisionFocusPreparePage> {
                             CupertinoPageRoute(
                               builder: (_) => VisionFocusSessionPage(
                                 sessionId: sessionId,
+                                linkedGoal: widget.initialTask.isNotEmpty ? title : null,
                                 taskTitle: taskTitle,
                                 plannedMinutes: _minutes,
                               ),

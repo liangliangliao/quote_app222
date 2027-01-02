@@ -11,7 +11,8 @@ import 'widgets.dart';
 
 /// 选择：写下处境与选项 → 补全动机 → 体验卡 → 天平 → 封存预测。
 class DecidePage extends StatefulWidget {
-  const DecidePage({super.key, required this.controller});
+  const DecidePage({super.key, required this.controller, this.initialQuestion = ''});
+  final String initialQuestion;
 
   final ZhaojianController controller;
 
@@ -28,7 +29,7 @@ class _DecidePageState extends State<DecidePage> {
 
   int _step = 0;
 
-  final TextEditingController _q = TextEditingController();
+  late final TextEditingController _q = TextEditingController(text: widget.initialQuestion);
   final TextEditingController _a = TextEditingController();
   final TextEditingController _b = TextEditingController();
   final TextEditingController _ownText = TextEditingController();

@@ -17,7 +17,11 @@ import 'self_os_learning.dart';
 import 'self_os_experience_widgets.dart';
 
 class SelfOsHomePage extends StatefulWidget {
-  const SelfOsHomePage({super.key, this.repository, this.ai});
+  const SelfOsHomePage({super.key, this.repository, this.ai, this.initialTab = 0,
+      this.initialProblem = '', this.retrospective = false});
+  final String initialProblem;
+  final bool retrospective;
+  final int initialTab;
   final SelfOsRepository? repository;
   final SelfOsAiService? ai;
   @override
@@ -31,13 +35,17 @@ class _SelfOsHomePageState extends State<SelfOsHomePage> {
   SelfOsProfile _profile = SelfOsProfile();
   bool _loading = true;
   String? _error;
-  int _tab = 0;
+  late int _tab = widget.initialTab.clamp(0, 3);
   String _query = '';
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _load().then((_) {
+      if (mounted && _error == null && widget.initialProblem.isNotEmpty) {
+        _create(retrospective: widget.retrospective, initial: widget.initialProblem);
+      }
+    });
   }
 
   @override
@@ -87,10 +95,11 @@ class _SelfOsHomePageState extends State<SelfOsHomePage> {
     if (mounted) await _load();
   }
 
-  Future<void> _create({bool retrospective = false}) async {
+  Future<void> _create({bool retrospective = false, String initial = ''}) async {
     final values = await osEditDialog(context,
         title: retrospective ? '我刚刚做了一件事' : '我现在面临一个选择',
         labels: {'problem': retrospective ? '发生了什么？' : '说说眼前的问题或选择'},
+        initial: {'problem': initial},
         requiredFields: {'problem'},
         hint: '从一件真实的小事开始。我们会一起理清，再找到可以验证的一小步。');
     if (values == null || !mounted) return;

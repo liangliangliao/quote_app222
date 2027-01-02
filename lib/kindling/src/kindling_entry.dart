@@ -13,6 +13,8 @@ class KindlingEntry extends StatefulWidget {
   const KindlingEntry({
     super.key,
     required this.db,
+    this.initialAction = '',
+    this.initialTitle = '',
     this.oracle = const LocalOracle(),
     this.reminder = const NoopKindlingReminder(),
   });
@@ -20,6 +22,7 @@ class KindlingEntry extends StatefulWidget {
   /// 路由名。宿主可在 routes 里注册，也可以直接 push [build] 出来的 Widget。
   static const String route = '/kindling';
 
+  final String initialAction, initialTitle;
   final Database db;
   final KindlingOracle oracle;
 
@@ -54,6 +57,6 @@ class _KindlingEntryState extends State<KindlingEntry> {
 
   @override
   Widget build(BuildContext context) {
-    return KindlingListPage(controller: _controller);
+    return KindlingListPage(controller: _controller, initialAction: widget.initialAction, initialTitle: widget.initialTitle);
   }
 }

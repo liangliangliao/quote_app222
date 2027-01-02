@@ -1029,7 +1029,13 @@ class _ShameTransformHomePageState extends State<ShameTransformHomePage> {
 class ShameTransformFlowPage extends StatefulWidget {
   final ShameScene scene;
 
-  const ShameTransformFlowPage({super.key, required this.scene});
+  final String initialInput, initialGoal;
+  const ShameTransformFlowPage({
+    super.key,
+    required this.scene,
+    this.initialInput = '',
+    this.initialGoal = '',
+  });
 
   @override
   State<ShameTransformFlowPage> createState() =>
@@ -1060,6 +1066,13 @@ class _ShameTransformFlowPageState extends State<ShameTransformFlowPage> {
   String _deniedPart = '';
   TodoTaskRecord? _selectedTodo;
   int _visibilityLevel = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _input.text = widget.initialInput;
+    _originalWant.text = widget.initialGoal;
+  }
 
   @override
   void dispose() {

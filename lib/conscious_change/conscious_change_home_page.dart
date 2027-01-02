@@ -118,7 +118,9 @@ class ConsciousChangeHomePage extends StatelessWidget {
 }
 
 class ConsciousChangeLearningPage extends StatefulWidget {
-  const ConsciousChangeLearningPage({super.key});
+  const ConsciousChangeLearningPage({super.key, this.openBooks = false, this.initialQuery = ''});
+  final bool openBooks;
+  final String initialQuery;
 
   @override
   State<ConsciousChangeLearningPage> createState() => _ConsciousChangeLearningPageState();
@@ -143,6 +145,8 @@ class _ConsciousChangeLearningPageState extends State<ConsciousChangeLearningPag
   @override
   void initState() {
     super.initState();
+    if (widget.openBooks) _libraryMode = _CcLibraryMode.books;
+    _searchController.text = widget.initialQuery;
     _load();
   }
 

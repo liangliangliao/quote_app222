@@ -25,7 +25,8 @@ String _buildActionInstruction({required YangmingLesson lesson, YangmingLessonCo
 
 
 class YangmingModuleHomePage extends StatefulWidget {
-  const YangmingModuleHomePage({super.key});
+  const YangmingModuleHomePage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<YangmingModuleHomePage> createState() => _YangmingModuleHomePageState();
@@ -37,7 +38,7 @@ class _YangmingModuleHomePageState extends State<YangmingModuleHomePage> {
 
   bool _loading = true;
   String _loadWarning = '';
-  int _idx = 0;
+  late int _idx = widget.initialTab.clamp(0, 4).toInt();
   List<YangmingAction> _actions = <YangmingAction>[];
   List<YangmingReviewEntry> _reviews = <YangmingReviewEntry>[];
   List<YangmingTrainingPlan> _trainingPlans = <YangmingTrainingPlan>[];

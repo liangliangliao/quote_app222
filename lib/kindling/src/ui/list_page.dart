@@ -15,7 +15,9 @@ import 'verdict_sheet.dart';
 /// 列表项只有标题：无标签、无分数、无最后活动时间。顶部没有「新建目标」按钮，
 /// 新增火种只能经由「回溯」产生；清单为空时才给一行灰字「直接写一个」。
 class KindlingListPage extends StatefulWidget {
-  const KindlingListPage({super.key, required this.controller});
+  const KindlingListPage({super.key, required this.controller,
+      this.initialAction = '', this.initialTitle = ''});
+  final String initialAction, initialTitle;
 
   static const Key listKey = ValueKey<String>('kindling_list');
   static const Key emptyKey = ValueKey<String>('kindling_list_empty');
@@ -43,6 +45,16 @@ class _KindlingListPageState extends State<KindlingListPage> {
   Future<void> _boot() async {
     await _c.load();
     if (!mounted) return;
+    switch (widget.initialAction) {
+      case 'recall':
+        return _openRecall();
+      case 'released':
+        return _openReleased();
+      case 'write':
+        return _writeDirect(initial: widget.initialTitle);
+      case 'burn':
+        return _startBurn();
+    }
     // 答过「说不准」的火种，7 天后再问一次。每次会话至多一条。
     final KItem? due = await _c.takeReaskCandidate();
     if (due == null || !mounted) return;
@@ -176,9 +188,10 @@ class _KindlingListPageState extends State<KindlingListPage> {
   }
 
   /// 清单为空时的入口：写完立刻弹判别式。
-  Future<void> _writeDirect() async {
+  Future<void> _writeDirect({String? initial}) async {
     final ({String title, String note})? text = await _promptText(
       fieldKey: KindlingListPage.directKey,
+      initial: initial,
     );
     final String title = (text?.title ?? '').trim();
     if (title.isEmpty || !mounted) return;

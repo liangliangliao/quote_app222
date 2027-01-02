@@ -1013,13 +1013,21 @@ class _TaskCard extends StatelessWidget {
 }
 
 class TodoSearchPage extends StatefulWidget {
-  const TodoSearchPage({super.key});
+  const TodoSearchPage({super.key, this.initialQuery = '', this.pickTitle = false});
+  final bool pickTitle;
+  final String initialQuery;
 
   @override
   State<TodoSearchPage> createState() => _TodoSearchPageState();
 }
 
 class _TodoSearchPageState extends State<TodoSearchPage> {
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.text = widget.initialQuery;
+  }
+
   final _dao = TodoDao();
   final _ctrl = TextEditingController();
   final List<TodoTaskRecord> _results = [];
@@ -1120,7 +1128,9 @@ class _TodoSearchPageState extends State<TodoSearchPage> {
                           leading: Icon(t.isCompleted ? Icons.check_circle : Icons.radio_button_unchecked, color: t.isCompleted ? _todoBlue : Colors.grey),
                           title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18)),
                           subtitle: Text(_searchSubtitle(t), maxLines: 2, overflow: TextOverflow.ellipsis),
-                          trailing: t.importance == 'high' ? const Icon(Icons.star, color: Colors.amber) : null,
+                          trailing: widget.pickTitle
+                              ? TextButton(onPressed: () => Navigator.pop(context, (t.taskId, t.title)), child: const Text('带回标题'))
+                              : t.importance == 'high' ? const Icon(Icons.star, color: Colors.amber) : null,
                           onTap: () => _openTask(t),
                         );
                       },

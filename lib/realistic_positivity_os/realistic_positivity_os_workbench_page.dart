@@ -50,11 +50,13 @@ class RpoGuidedModuleSpec {
 
 class RealisticPositivityOsWorkbenchPage extends StatefulWidget {
   final String initialSceneType;
+  final String initialInput;
   final RpoProfile profile;
 
   const RealisticPositivityOsWorkbenchPage({
     super.key,
     this.initialSceneType = 'reality_lens',
+    this.initialInput = '',
     this.profile = const RpoProfile(),
   });
 
@@ -319,6 +321,9 @@ class _RealisticPositivityOsWorkbenchPageState extends State<RealisticPositivity
     _sceneType = RealisticPositivityOsWorkbenchPage.specs.any((e) => e.id == widget.initialSceneType) ? widget.initialSceneType : 'reality_lens';
     _profile = widget.profile;
     _ensureControllers();
+    if (widget.initialInput.isNotEmpty && _spec.fields.isNotEmpty) {
+      _ctrl(_spec.fields.first).text = widget.initialInput;
+    }
     _load();
   }
 

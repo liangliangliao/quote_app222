@@ -12,10 +12,15 @@ class WorkOrder {
     this.context,
     this.linkId = '',
     this.sourceId = '',
+    this.collectExcerpt,
     this.sourceText = '',
     this.binding = const {},
     this.sourceData = const {},
     this.sourceModule = 0,
+    this.sourceSeq,
+    this.sourceScope = '',
+    this.reviewLink = '',
+    this.attempt = '',
     this.fingerprint = '',
     this.operation = '',
     this.standard = '',
@@ -31,7 +36,17 @@ class WorkOrder {
   });
   final Database db;
   final BuildContext? context;
+  // Only native launches can collect a deliberate text selection for preview.
+  final void Function(String)? collectExcerpt;
   final int module, sourceModule;
+  final int? sourceSeq;
+  // Native receipt scope and review subject; these never come from form data.
+  final String sourceScope, reviewLink, attempt;
+  String fromSource(String key) {
+    final value = sourceData[key];
+    return value is String ? value.trim() : '';
+  }
+
   final Map<String, dynamic> binding, sourceData;
   final String sourceText, fingerprint;
   final String goal,

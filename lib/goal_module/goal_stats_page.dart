@@ -47,14 +47,11 @@ class _GoalStatsPageState extends State<GoalStatsPage> {
             children: [
               _hero(),
               const SizedBox(height: 12),
-              GridView.count(
-                crossAxisCount: 2,
-                childAspectRatio: 1.45,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
+              LayoutBuilder(builder: (context, bounds) {
+                final textSize = MediaQuery.textScalerOf(context).scale(14);
+                final two = bounds.maxWidth >= 22 * textSize + 12;
+                final width = two ? (bounds.maxWidth - 12) / 2 : bounds.maxWidth;
+                return Wrap(spacing: 12, runSpacing: 12, children: <Widget>[
                   _statCard('课程正文', '${s.stats['segments'] ?? 0}', '36 段原文作为学习底座'),
                   _statCard('概念实践卡', '${s.stats['concepts'] ?? 0}', '每段课程外挂概念实践层'),
                   _statCard('已复习正文', '${s.stats['reviewed'] ?? 0}', '打开正文详情后会计入复习轨迹'),
@@ -63,8 +60,8 @@ class _GoalStatsPageState extends State<GoalStatsPage> {
                   _statCard('二次复盘', '${s.stats['followups'] ?? 0}', '继续 / 调整 / 放弃 的闭环决策'),
                   _statCard('场景任务 / 奖励', '${s.stats['worldScenes'] ?? 0}/${s.stats['worldRewards'] ?? 0}', '目标试验场完成数与已领奖励'),
                   _statCard('主题复盘 / 入行动', '${s.stats['moduleReviews'] ?? 0}/${s.stats['moduleReviewActions'] ?? 0}', '已写主题复盘数 / 已发起行动数'),
-                ],
-              ),
+                ].map((card) => SizedBox(width: width, child: card)).toList());
+              }),
 
               const SizedBox(height: 12),
               _card(
@@ -357,7 +354,7 @@ class _GoalStatsPageState extends State<GoalStatsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF374151))),
-            const Spacer(),
+            const SizedBox(height: 8),
             Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
             const SizedBox(height: 6),
             Text(subtitle, style: const TextStyle(fontSize: 12, height: 1.45, color: Color(0xFF6B7280))),

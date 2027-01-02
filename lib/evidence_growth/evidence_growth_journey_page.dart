@@ -25,7 +25,8 @@ const _teal = Color(0xff24766c);
 
 class EvidenceGrowthJourneyHome extends StatefulWidget {
   const EvidenceGrowthJourneyHome(
-      {super.key, required this.dao, required this.onOpen});
+      {super.key, required this.dao, required this.onOpen, this.draft = ''});
+  final String draft;
   final EvidenceGrowthDao dao;
   final JourneyAction onOpen;
   @override
@@ -33,7 +34,7 @@ class EvidenceGrowthJourneyHome extends StatefulWidget {
 }
 
 class _JourneyHomeState extends State<EvidenceGrowthJourneyHome> {
-  final input = TextEditingController();
+  late final input = TextEditingController(text: widget.draft);
   List<GrowthJourney> journeys = [];
   GrowthData portfolio = {}, arbitration = {};
   bool busy = false;

@@ -13,7 +13,9 @@ import 'voice_lab_dao.dart';
 import 'voice_lab_models.dart';
 
 class VoiceLabHomePage extends StatefulWidget {
-  const VoiceLabHomePage({super.key});
+  const VoiceLabHomePage({super.key, this.initialText = '', this.openProfiles = false});
+  final bool openProfiles;
+  final String initialText;
 
   @override
   State<VoiceLabHomePage> createState() => _VoiceLabHomePageState();
@@ -134,6 +136,7 @@ class _VoiceLabHomePageState extends State<VoiceLabHomePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialText.isNotEmpty) _ttsTextCtrl.text = widget.initialText;
     _load();
   }
 
@@ -846,17 +849,29 @@ class _VoiceLabHomePageState extends State<VoiceLabHomePage> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (widget.initialText.isNotEmpty) ...[
+                  _manualTtsCard(),
+                  const SizedBox(height: 12),
+                ],
+                if (widget.openProfiles) ...[
+                  _voiceProfilesCard(),
+                  const SizedBox(height: 12),
+                ],
                 _providerSelectCard(),
                 const SizedBox(height: 12),
                 _apiConfigCard(),
                 const SizedBox(height: 12),
                 _voiceSourceCard(),
                 const SizedBox(height: 12),
-                _voiceProfilesCard(),
-                const SizedBox(height: 12),
+                if (!widget.openProfiles) ...[
+                  _voiceProfilesCard(),
+                  const SizedBox(height: 12),
+                ],
                 _ttsParametersCard(),
-                const SizedBox(height: 12),
-                _manualTtsCard(),
+                if (widget.initialText.isEmpty) ...[
+                  const SizedBox(height: 12),
+                  _manualTtsCard(),
+                ],
                 const SizedBox(height: 12),
                 _teacherConfigCard(),
                 const SizedBox(height: 20),

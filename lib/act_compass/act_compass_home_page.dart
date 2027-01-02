@@ -8,11 +8,13 @@ import 'act_compass_models.dart';
 import 'act_compass_prompt_config.dart';
 
 class ActCompassHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String initialScene;
 
   const ActCompassHomePage({
     super.key,
+    this.initialTab = 0,
     this.initialInput = '',
     this.initialScene = 'daily_checkin',
   });
@@ -91,12 +93,17 @@ class _ActCompassHomePageState extends State<ActCompassHomePage> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: 6, vsync: this, initialIndex: widget.initialTab.clamp(0, 5));
     _scene = _sceneLabels.containsKey(widget.initialScene) ? widget.initialScene : 'daily_checkin';
     _inputCtrl.text = widget.initialInput.trim().isEmpty ? '我现在有点卡住，想带着不舒服也做一个有价值的小行动。' : widget.initialInput.trim();
     _todayExperienceCtrl.text = '我现在有一些焦虑/抗拒/不确定。';
     _todayValueCtrl.text = '成长';
     _todayActionCtrl.text = '打开一个任务，做 5 分钟。';
+    if (widget.initialInput.isNotEmpty) {
+      _todayExperienceCtrl.text = widget.initialInput;
+      _todayValueCtrl.clear();
+      _todayActionCtrl.clear();
+    }
     _load();
   }
 

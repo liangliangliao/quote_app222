@@ -17,7 +17,9 @@ const _willBg = Color(0xFFF6F3FF);
 const _willInk = Color(0xFF26233A);
 
 class JamesWillTrainingHomePage extends StatefulWidget {
-  const JamesWillTrainingHomePage({super.key});
+  const JamesWillTrainingHomePage({super.key, this.initialGoal = '', this.initialNote = ''});
+  final String initialGoal;
+  final String initialNote;
 
   @override
   State<JamesWillTrainingHomePage> createState() => _JamesWillTrainingHomePageState();
@@ -37,6 +39,8 @@ class _JamesWillTrainingHomePageState extends State<JamesWillTrainingHomePage> {
   @override
   void initState() {
     super.initState();
+    _goalCtrl.text = widget.initialGoal;
+    _noteCtrl.text = widget.initialNote;
     _load();
   }
 

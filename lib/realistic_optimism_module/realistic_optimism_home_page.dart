@@ -7,12 +7,14 @@ import 'realistic_optimism_prompt_config.dart';
 
 class RealisticOptimismHomePage extends StatefulWidget {
   final String initialInput;
+  final String initialTask;
   final String source;
   final String extraContext;
 
   const RealisticOptimismHomePage({
     super.key,
     this.initialInput = '',
+    this.initialTask = '',
     this.source = 'manual',
     this.extraContext = '',
   });
@@ -36,6 +38,11 @@ class _RealisticOptimismHomePageState extends State<RealisticOptimismHomePage> {
   void initState() {
     super.initState();
     _inputCtrl.text = widget.initialInput;
+    if (widget.initialTask == '记录基线') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _recordBaseline();
+      });
+    }
     _load();
   }
 
@@ -85,7 +92,7 @@ class _RealisticOptimismHomePageState extends State<RealisticOptimismHomePage> {
       await _load();
       if (!mounted) return;
       _inputCtrl.clear();
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RealisticOptimismCaseDetailPage(item: result.item)));
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RealisticOptimismCaseDetailPage(item: result.item, initialTask: widget.initialTask)));
       _load();
     } catch (e) {
       _toast('生成失败：$e');
@@ -254,6 +261,28 @@ class _RealisticOptimismHomePageState extends State<RealisticOptimismHomePage> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 26),
                     children: <Widget>[
+                      if (widget.initialTask.isNotEmpty) ...[
+                        Text(widget.initialTask, style: Theme.of(context).textTheme.titleLarge),
+                        if (widget.initialTask == '记录基线') ...[
+                          FilledButton(onPressed: _recordBaseline, child: const Text('记录今日基线')),
+                          _Dashboard(counts: _counts, baselines: _baselines),
+                        ] else ...[
+                          if (widget.initialTask != '重构期待' && _cases.isNotEmpty) ...[
+                            const Text('选择要处理的挑战，或在下方新建'),
+                            for (final e in _cases)
+                              ListTile(
+                                title: Text(e.title),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () async {
+                                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                                    RealisticOptimismCaseDetailPage(item: e, initialTask: widget.initialTask)));
+                                  if (mounted) await _load();
+                                },
+                              ),
+                          ],
+                          _BuildCaseCard(controller: _inputCtrl, generating: _generating, onGenerate: _generate),
+                        ],
+                      ] else ...[
                       const _HeroCard(),
                       const SizedBox(height: 14),
                       _BuildCaseCard(
@@ -286,6 +315,7 @@ class _RealisticOptimismHomePageState extends State<RealisticOptimismHomePage> {
                                 await _load();
                               },
                             )),
+                      ],
                     ],
                   ),
                 ),
@@ -295,7 +325,8 @@ class _RealisticOptimismHomePageState extends State<RealisticOptimismHomePage> {
 
 class RealisticOptimismCaseDetailPage extends StatefulWidget {
   final RealisticOptimismCase item;
-  const RealisticOptimismCaseDetailPage({super.key, required this.item});
+  final String initialTask;
+  const RealisticOptimismCaseDetailPage({super.key, required this.item, this.initialTask = ''});
 
   @override
   State<RealisticOptimismCaseDetailPage> createState() => _RealisticOptimismCaseDetailPageState();
@@ -311,6 +342,12 @@ class _RealisticOptimismCaseDetailPageState extends State<RealisticOptimismCaseD
   void initState() {
     super.initState();
     _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.initialTask == '失败复盘') _addFailureReview();
+      if (widget.initialTask == '行动日志') _recordAction('done');
+      if (widget.initialTask == '记录受阻') _recordAction('blocked');
+    });
   }
 
   Future<void> _load() async {

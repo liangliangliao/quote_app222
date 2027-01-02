@@ -35,7 +35,7 @@ function store(){
 function log(kind,what,note='',extra={}){let g=goal(),ev={id:uid(),kind,what,note,at:Date.now(),rev:g.rev,act:g.act.id,stage:g.steps[g.at]?.name,objectId:fulfillment(g).objectId,...extra};g.events.unshift(ev);return ev}
 function notify(t){clearTimeout(toastTimer);$('#toast').textContent=t;$('#toast').className='show';toastTimer=setTimeout(()=>$('#toast').className='',2900)}
 function fail(t,ok=false){const e=$('#error');if(!e){notify(t);return}e.style.color=ok?'#166659':'';e.innerText=t;e.scrollIntoView({block:'nearest'})}
-function close(){sheetVersion++;pending={};D.close();D.innerHTML=''}
+function close(){sheetVersion++;pending={};D.close();D.innerHTML='';if(booted&&tab==='today'&&!db.welcome)setTimeout(()=>{if(!D.open&&tab==='today')guideTick(goal())},0)}
 function finish(t='',to=tab){close();tab=to;store();draw();if(t)notify(local?t:'未能保存到浏览器，请在关闭前复制记录。')}
 function show(title,body,ok='',cmd='',cancel='取消',back='close'){
  sheetVersion++;D.innerHTML=`<div class="line sheetHead"><h2 id="sheet-title">${esc(title)}</h2><button class="ico" data-go="close" type="button" aria-label="关闭窗口">${icon('close',23)}</button></div><div class="sheetBody">${body}<p id="error" class="error" role="alert"></p></div>${ok?`<div class="sheetFoot">${btn(cancel,back)}${btn(ok,cmd,'primary')}</div>`:''}`
@@ -50,6 +50,7 @@ setInterval(()=>document.querySelectorAll('.timecode').forEach(el=>el.textConten
 const tabs=[['today','今日行动','today'],['goals','我的目标','target'],['log','复盘成长','log'],['tools','行动地图','route']]
 function switcher(g){return `<button class="goalSwitch" type="button" data-go="switch" aria-label="切换目标，${esc(g.title)}">${icon('flag',17)}<span>${esc(g.title)}</span>${g.demo?'<small>示例</small>':''}${icon('down',15)}</button>`}
 function draw(){
+ if(booted&&embedded)guideCleanup()
  if(db.welcome){
   $('#bar').innerHTML='<div class="top-inner"><strong>知行</strong></div>'
   app.innerHTML=welcomePage()
@@ -57,11 +58,11 @@ function draw(){
   return
  }
  let g=goal(),dt=new Date(),dy=(dt.getMonth()+1)+'月'+dt.getDate()+'日　星期'+'日一二三四五六'[dt.getDay()]
- $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
- app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?home(g)+launchers(g)+extraSupport(g):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
- $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="index">${icon('layers',16)}原有 63 个入口的去向</button>`
+ $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${k==='tools'&&originals.length?'功能地图':t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
+ app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?(isPersonalDay(g)?todayPage(g):origPanel(g)+home(g)+launchers(g)+extraSupport(g)):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
+ $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="${originals.length?'origAll':'index'}">${icon('layers',16)}${originals.length?'查找原模块功能':'原有 63 个入口的去向'}</button>`
  if(typeof workRestore==='function'&&tab==='today')workRestore(g)
- persistence();if(tab==='tools'&&subtab==='index')filterList()
+ persistence();if(tab==='tools'&&subtab==='index')filterList();if(tab==='today')guideTick(g)
 }
 function home(g){
  let a=g.act,s=g.status,x=g.experiments?.find(e=>!e.feedback&&e.appliedTo===g.act.id),title=a.name,first=a.first,timer=a.started,buttons=btn(timer?`<span class="timecode">${formatTimer(a)}</span>`:'开始行动',timer?'live':'start','primary','play')+btn('我卡住了','block','','help')+btn('记录结果','result','text','pen')
@@ -73,7 +74,7 @@ function home(g){
  const h=activeHelp(g)
  return `${h?helpHero(g,h):slotHero(g)||statusHero(g)||`<section class="hero">${switcher(g)}<h1>${esc(title)}</h1><div class="meta">${meta}</div>${first?`<div class="hin">${s==='active'?'先做这一步　':''}${esc(first)}</div>`:''}<div class="ctas">${buttons}</div></section>
  `}
- ${stageBar(g)}${actionDesk(g)}${contextualNext(g)}${todayAssist(g)}${remainingLine(g)}${followPanel(g)}
+ ${stageBar(g)}<div id="guidePanel">${guidePanel(g)}</div>${actionDesk(g)}${contextualNext(g)}${todayAssist(g)}${remainingLine(g)}${followPanel(g)}
  ${x&&!isClosed(g)&&!h?`<div class="line gap hint wrap"><div><strong>这次要验证的改变</strong>${esc(x.change)}</div>${btn('记录效果','effect:'+x.id,'min')}</div>`:''}
  <div class="columns"><section class="panel"><div class="line panelTop"><h2>目标路线</h2>${link('查看完整计划','detail')}</div>
  <div class="line"><div class="goal-name">${esc(g.title)}</div><div class="progress"><b>${counts(g)}</b> / ${g.steps.length} 阶段</div></div>${progress(g)}${road(g,true)}</section>
@@ -99,7 +100,7 @@ const utility=[
  ['休息与恢复','先照顾此刻的状态','restore','leaf','sea'],['沟通练习','核实信息或表达自己的边界','talk','msg',''],['失败与复盘','回看事实，试着改变一件事','review','sprout','sea'],
  ['自我证据','区分观察、推测和未知','evidence','shield',''],['个人注解','留下一段自己选择的经历','journal','note','orange'],['借助 AI 思考','调用已配置的模型，比较不同方案','ask','star','purple']]
 function tools(g){
- return `<div class="tools"><div class="tiles">${[['map','主线与分支'],['index','63 个入口'],['kb','知识参考'],['all','更多练习']].map(([k,n])=>chip(n,'list:'+k,subtab===k)).join('')}</div><div class="gap"></div>`+
+ return (originals.length?origPanel(g):'')+`<div class="tools"><div class="tiles">${[['map','主线与分支'],['index','63 个入口'],['kb','知识参考'],['all','更多练习']].map(([k,n])=>chip(n,'list:'+k,subtab===k)).join('')}</div><div class="gap"></div>`+
  (subtab==='map'?mapPage(g):subtab==='all'?`<div class="grid">${utility.map(t=>item(...t,'tile',' ')).join('')}</div><p class="muted gap">所有工具都关联当前目标。选择哪些方法、是否改变计划，由你决定。</p>`:
  subtab==='kb'?`<section class="panel"><div class="line wrap"><h2>可选的知识参考</h2>${btn(db.use?'关闭参考':'开启参考','toggle','min')}</div><p class="muted slim">以下为方法转述，不是原文。只在你主动选择时带入目标。</p></section><div class="grid gap">${db.use?methods.map((m,i)=>item(m[0],m[1]+' · '+m[2],'method:'+i,'log','orange','tile')).join(''):hint('知识参考已关闭。你仍然可以手动创建目标、记录行动和复盘。')}</div>`:
  `<section class="panel"><h2>原来的功能现在用在哪里？</h2><p class="muted slim">每个入口列出适用条件。选择一项具体操作，查看对当前行动的影响。原生读写需本人选择。点选专项时会带入当前行动，确认后可以把结果交给下一项。</p>
@@ -117,6 +118,7 @@ function createGoal(edit=false){
  const g=goal(),d=edit?g:pending
  show(edit?'编辑目标':'你想实现什么？',`${edit?'':`<p class="muted">先写一句话，或选一个可修改的例子。</p><div class="tiles slim">${['找测试工作','自学软件测试','自考会计','学做报表'].map((x,i)=>chip(x,'prefill:'+i)).join('')}</div>`}
  ${field('gt','我的目标',d.title,'例如，独立完成一份测试报告')}
+ ${!edit&&embedded?'<div class="planNow">'+btn('根据目标比较路线','askNew','soft min','bulb')+'<small>可先补充下方情况。发送前会请你确认。</small></div>':''}
  ${field('gs','达成需要哪些事实？每行一个必要标准',d.standard,'例如，我能独立复现一个问题，并交付报告。','area')}
  ${field('gw','为什么想做，或有什么限制？（可选）',d.why,'例如，每晚能投入半小时')}
  ${edit?'':field('newBound','选路线时要优先核实的条件（选填）',d.policy?.rule||'','如，通勤单程不能超过 30 分钟')}
@@ -125,17 +127,19 @@ function createGoal(edit=false){
 function routeList(mode,policy,routeBridge){
  const a=mode==='new'?pending:goal()
  if(mode!=='new')pending={title:a.title,standard:a.standard,why:a.why}
- pending.mode=mode;pending.ai=false
+ pending.mode=mode;pending.ai=false;delete pending.entryChoice;delete pending.manualChoice
  pending.policy=policy===undefined?(a.policy||null):policy
  pending.routeBridge=routeBridge
  pending.routes=frameChoices(a,pending.policy)
  show('为自己选一条路',`<div class="row wrap">${small(pending.policy?'根据你的取舍':'候选计划','gray')}<small>本地路线 · 可修改</small></div><h3 class="gap">${esc(a.title)}</h3>${currentLimit(pending)}${pending.policy?.cost?`<p class="slim">暂缓想保护的事 · ${esc(pending.policy.cost)}</p>`:""}<p class="muted slim">${a.why?'我的考虑 · '+esc(a.why):'点开一条路线，再按自己的情况调整。'}</p><div class="gap"></div>
+ ${mode==='new'&&embedded?'<div class="guideStart">'+btn('请 AI 比较做法，拟定计划','newAI','primary','bulb')+link('查看功能关系图','net','layers')+'</div><h3>或先选一条本地路线</h3>':''}
  ${pending.routes.map((p,i)=>`<button class="tile choice" data-go="route:${i}"><div class="line"><strong>${esc(p.name)}</strong>${a.route===p.name?small('当前'):'<span class="text">查看计划</span>'}</div><p>${esc(p.why)}</p><p><b>代价　</b>${esc(p.cost)}</p><p><b>先做　</b>${esc(p.first)}</p></button>`).join('')}
- <div class="ctas">${mode==='new'?btn('请 AI 制定详细计划','newAI','soft','bulb'):''}${btn('自己写路线','route:custom','soft','pen') }${mode==='new'?link('返回修改目标','backNew'):link('请 AI 制定详细计划','ask')}</div>`)
+ <div class="ctas">${mode==='new'&&!embedded?btn('请 AI 制定详细计划','newAI','soft','bulb'):''}${btn('自己写路线','route:custom','soft','pen') }${mode==='new'?link('返回修改目标','backNew'):link('请 AI 制定详细计划','ask')}</div>`)
 }
 function actFields(a,full=true){
  return `${field('an','下一次要做的事',a.name,'写一个具体动作，如打开岗位页')}
  ${full?field('af','第一步（可选）',a.first,'很难开始时，先做哪件小事？')+field('ap','做到哪一步算完成？（可选）',a.proof,'可观察的结果'):''}
+ ${full&&a.fallback?field('afallback','如果遇阻，备用做法（可删改）',a.fallback,'','area'):''}
  ${full?field('req','必须先满足的条件（选填）',a.need||'','例如，已收到对方确认的面试时间') :''}
  ${pair(field('ad','计划日期',a.date||day(),'','date'),field('at','开始时间（可选）',a.time,'','time'))}
  ${field('am','预计用时（分钟）',a.mins||15,'','number','min="1" max="1440"')}
@@ -145,13 +149,14 @@ function readAct(){
  if(!v('an')){fail('请写下要做的具体动作。');return null}
  let mins=+v('am');if(!Number.isInteger(mins)||mins<1||mins>1440){fail('预计用时请填入 1 到 1440 之间的整数。');return null}
  const a={...action(v('an'),v('af'),v('ap'),v('ad'),v('at'),mins),need:v('req'),fixed:!!$('#fixed')?.checked}
+ if(v('afallback'))a.fallback=v('afallback')
  return confirmSlot(a)?a:null
 }
 function draftPlan(j){
  const g=goal(),edit=j==='edit',fresh=pending.mode==='new',p=edit?{name:g.route,items:g.steps.map(x=>x.name)}:j==='custom'?{name:'我的路线',items:[]}:pending.routes[+j]
  pending.routePick=j;pending.checkRule=edit?g.act.checkRule:(p.checkRule||(pending.ai&&pending.policy?.mode==='verify'?pending.policy.rule:undefined))
  let act=edit?g.act:action(p.first||'',p.hint,p.proof,day(),'',p.mins||15)
- if(!edit)act.need=p.need||''
+ if(!edit){act.need=p.need||'';act.fallback=p.fallback||p.milestones?.[0]?.fallback||''}
  if(fresh&&pending.source?.action&&!pending.ai&&j!=='custom'&&!pending.policy){
     const r=pending.source;act.name=r.action;act.first=r.first||'';act.proof=r.proof||''
     p.items=[...new Set([r.action,...p.items])]
@@ -163,8 +168,10 @@ function draftPlan(j){
  ${field('steps','阶段计划 · 每行一个，可增删',p.items.join('\n'),'例如，先核实条件\n再完成一次尝试','area','style="min-height:132px"') }
  <p class="muted slim">${fresh?'先从第一个阶段开始。':'切换路线后重新核实阶段，原记录保留。仅编辑原计划时可沿用已完成阶段。'}</p>
  ${edit?'<label><input id="inherit" type="checkbox" checked> 内容与对象未变，保留同名阶段进度</label>':''}
- <div class="sep"></div><h3>当前行动</h3>${actFields(act)}
+ ${startOption(p)}<div class="sep"></div><h3>当前行动</h3>${actFields(act)}
+ ${fresh&&embedded?'<label class="guideOpt"><input type="checkbox" id="startGuide"><span>保存后开启 AI 全程引路<small>每次进展有变化时重新比较做法。发送前先看授权范围。</small></span></label>':''}
  <p class="muted gap">保存后可在今日行动开启本目标的系统提醒。</p>`,fresh?'确认计划':'确认新计划','adopt',edit?'取消':'重新选路',edit?'close':'reroute')
+ if(!edit&&pending.ai)watchFirstStep(p)
 }
 function adopt(){
  const a=readAct();if(!a)return
@@ -184,12 +191,24 @@ function adopt(){
  if(!fresh){a.previous=g.act.id
  if(pending.routePick==='edit')carryAction(a,g.act,true,'editAct')
  keepFollow(g);stopClock(g.act);log('保留原计划',g.route,g.steps.map(s=>(s.done?'✓ ':'· ')+s.name).join('\n')+'\n原行动 · '+g.act.name);g.rev++}
- g.route=name;g.steps=steps.map(name=>({name,done:!!$('#inherit')?.checked&&pending.routePick==='edit'&&g.steps.some(s=>s.name===name&&s.done)}))
+ g.route=name
+ const proposal=pending.ai?pending.routes?.[pending.routePick]:null
+ bindStagePlan(g,proposal,steps,pending.routePick==='edit',!!$('#inherit')?.checked)
  const here=g.steps.findIndex(s=>!s.done);g.at=here<0?steps.length-1:here
  delete g.help;delete g.remaining;delete g.hold;g.act=a;g.status='active';g.policy=pending.policy||null;pendingPlan(g)
  if(fresh&&pending.source)sourceBound(g,pending.source)
  log(fresh?'选择路线':'调整路线',name,steps.join(' · ')+'\n先做 · '+a.name)
+ const enable=fresh&&embedded&&$('#startGuide')?.checked
+ delete g.entryOption
+ if(proposal&&pending.entryChoice&&guideDescribe(pending.entryChoice)&&$('#keepFirst')?.checked&&
+    proposal.items[0]===g.steps[g.at].name&&proposal.first===a.name&&
+    (proposal.hint||'')===(a.first||'')&&(proposal.need||'')===(a.need||'')&&
+    (proposal.proof||'')===(a.proof||'')&&(proposal.fallback||'')===(a.fallback||'')){
+  g.entryOption={id:pending.entryChoice,manual:!!pending.manualChoice,act:g.act.id,name:a.name,
+    rev:g.rev,stage:g.steps[g.at].name,objectId:fulfillment(g).objectId}
+ }
  pending={};finish(fresh?'目标已建立，行动由你开始':'已更新计划，原记录已保留','today')
+ if(enable)guideEnable().catch(handleError)
 }
 function detail(){
  let g=goal()
@@ -199,12 +218,12 @@ function detail(){
  <div class="line gap"><h3>${esc(g.route)}</h3>${link('换条路线','plan')}</div>${progress(g)}${road(g)}
  <div class="sep"></div><h3>${g.status==='next'||isClosed(g)?'上次行动':'当前行动'}</h3><p class="slim">${esc(g.act.name)}</p><p class="muted">${esc(readable(g.act.date))} ${esc(g.act.time)} · 预计 ${g.act.mins} 分钟</p>
  ${g.act.proof?`<p class="muted slim">完成依据 · ${esc(g.act.proof)}</p>`:''}
- <div class="ctas">${isClosed(g)?btn('重新打开','resume','primary'):btn('调整计划','changePlan','soft')+btn('核对目标','complete','primary')}${!isClosed(g)?link('核验方式与对象','flow:settings'):''}${link('管理目标','manage:'+g.id)}</div>`)
+ ${origPanel(g)}<div class="ctas">${isClosed(g)?btn('重新打开','resume','primary'):btn('调整计划','changePlan','soft')+btn('核对目标','complete','primary')}${!isClosed(g)?link('核验方式与对象','flow:settings'):''}${link('管理目标','manage:'+g.id)}</div>`)
 }
 function stage(i){
  let g=goal(),s=g.steps[i],example=suggestions.get(s.name)
- show('阶段详情',`${small(s.done?'已完成':g.at===i?'当前阶段':'待进行')}<h2 class="gap">${esc(s.name)}</h2><p class="muted slim">阶段完成需要本人确认。即使全部勾选，目标也要另行核对。</p>${example&&!s.done?'<div class="gap">'+hint(esc(example[1])+'<br>完成依据 · '+esc(example[2]),'可选行动 · '+example[0])+'</div>':''}${g.events.filter(e=>e.stage===s.name).slice(0,2).map(e=>`<div class="hint gap">${esc(e.kind)} · ${esc(e.what)}</div>`).join('')}
- <div class="ctas">${!isClosed(g)?btn(s.done?'重新打开阶段':'确认阶段完成','mark:'+i,'primary')+(!s.done?btn('为此安排动作','forstage:'+i):''):''}${link('查看计划','detail')}</div>`)
+ show('阶段详情',`${small(s.done?'已完成':g.at===i?'当前阶段':'待进行')}<h2 class="gap">${esc(s.name)}</h2>${stageIntent(s)}<p class="muted slim">阶段完成需要本人确认。即使全部勾选，目标也要另行核对。</p>${example&&!s.done?'<div class="gap">'+hint(esc(example[1])+'<br>完成依据 · '+esc(example[2]),'可选行动 · '+example[0])+'</div>':''}${g.events.filter(e=>e.stage===s.name).slice(0,2).map(e=>`<div class="hint gap">${esc(e.kind)} · ${esc(e.what)}</div>`).join('')}
+ ${g.at===i?origPanel(g):''}<div class="ctas">${!isClosed(g)?btn(s.done?'重新打开阶段':'确认阶段完成','mark:'+i,'primary')+(!s.done?btn('为此安排动作','forstage:'+i):''):''}${link('查看计划','detail')}</div>`)
 }
 function mark(i){
  let g=goal(),s=g.steps[i];if(!s.done&&g.at===i)keepFollow(g);s.done=!s.done;log(s.done?'已完成阶段':'重新打开阶段',s.name,'本人确认',{stage:s.name})
@@ -216,9 +235,16 @@ function mark(i){
 function nextAct(cmd='editAct',name='',why=''){
  let g=goal(),old=g.act,custom=cmd!=='editAct',a=custom?action(name||old.name,cmd==='retry'?old.first:'',cmd==='retry'?old.proof:'',day(),'',old.mins):old
  const example=!pending.changeBridge&&!pending.experimentId&&cmd==='nextAct'&&name===g.steps[pending.stage??g.at].name&&suggestions.get(name)
- if(example){a=action(...example);why=why||'这是该阶段的一种做法，可以修改或换成自己的动作。'}
+ const s=g.steps[pending.stage??g.at]
+ const planned=cmd==='nextAct'&&!pending.changeBridge&&!pending.experimentId&&!pending.fallbackFrom&&name===s.name&&
+   (pending.stage!=null?s.plan:planAvailable(g))
+ if(planned){
+  a=action(planned.action,planned.first,planned.proof,day(),'',old.mins||15)
+  a.need=planned.need;a.fallback=planned.fallback
+  why='已带入这个阶段的计划，请核对实际条件和时间。'
+ }else if(example){a=action(...example);why=why||'这是该阶段的一种做法，可以修改或换成自己的动作。'}
  if(cmd==='follow')a={...old}
- if(cmd==='retry'){a.need=old.need;a.fixed=old.fixed;a.time=old.time}
+ if(cmd==='retry'){a.fallback=old.fallback;a.need=old.need;a.fixed=old.fixed;a.time=old.time}
  if(name===old.name&&(pending.changeBridge||pending.experimentId)){a.need=old.need;a.fixed=old.fixed;a.time=old.time;if(old.date>=day())a.date=old.date}
  pending.actionMode=cmd
  show(custom?'安排下一次行动':'编辑行动',`${hint(esc(g.steps[pending.stage??g.at].name),'所属阶段')}${why?`<p class="muted slim">${esc(why)}</p>`:''}${actFields(a)}<p class="muted gap">已开启提醒的目标将按新时间安排系统通知。</p>`,'保存行动','saveAction')
@@ -236,6 +262,10 @@ function saveAct(){
  const a=readAct();if(!a)return
  if(pending.checkRule)a.checkRule=pending.checkRule
  const g=goal(),edit=pending.actionMode==='editAct',old=g.act
+ const prior=latestPublicResult(g),oldStage=g.steps[g.at]?.name
+ const sameAttemptStage=pending.stage==null||pending.stage===g.at
+ const linkOld=!edit&&sameAttemptStage&&!['follow','another'].includes(pending.actionMode)&&g.status!=='wait'&&
+   (!prior||prior.stage===oldStage)
  if((pending.actionMode==='follow'||(edit&&g.status==='wait'))&&!a.date)return fail('请保留跟进日期。')
  if((pending.different||pending.checkRule&&disposition(g)==='reject')&&a.name===old.name)return fail('请安排一个新的对象或动作。')
  if(pending.clearWindow&&(!a.date||!a.time))return fail('请填写已核实的日期和时段。')
@@ -264,10 +294,18 @@ function saveAct(){
   if(old.date===a.date&&old.time===a.time){a.cue=old.cue;a.travel=old.travel}
  }
  if((edit||['follow','retry'].includes(pending.actionMode)||a.name===old.name&&(pending.changeBridge||pending.experimentId))&&old.checkRule)a.checkRule=old.checkRule
+ if(edit&&(a.name!==old.name||a.first!==old.first||a.need!==old.need||a.proof!==old.proof))delete g.entryOption
  if(edit&&(a.name!==old.name||a.first!==old.first)){
   for(const trial of g.experiments)if(trial.appliedTo===old.id&&!trial.feedback)delete trial.appliedTo
  }
  carryAction(a,old,edit,pending.actionMode)
+ if(edit&&a.name===old.name&&a.first===old.first){
+  if(old.previous)a.previous=old.previous
+  if(old.trialSource&&a.proof===old.proof)a.trialSource=old.trialSource
+  if(old.afterResult)a.afterResult=old.afterResult
+ }else if(linkOld)a.previous=old.id
+ else delete a.previous
+ if(!edit&&prior&&pending.actionMode!=='another'&&sameAttemptStage)a.afterResult=prior.id
  bindChange(g,a)
  log(edit?'修改行动':'安排下一步',a.name,[readable(a.date),a.time,a.proof].filter(Boolean).join(' · '))
  pending={};finish('已保存行动','today')
@@ -306,7 +344,7 @@ function saveResult(){
  let what=$('#outcomes .on').textContent
  let note=v('obs'),did=k!==4&&!wait
  let t=k===2?'下次跟进 · '+v('fd')+' '+v('ft')+' '+v('followName'):''
- let e=log(what,a.name,[note,t].filter(Boolean).join('\n'),{result:true,did,observed:note,expected:a.proof||a.name,duration:elapsed(a)})
+ let e=log(what,a.name,[note,t].filter(Boolean).join('\n'),{result:true,actionName:a.name,...(a.trialSource&&did&&k!==2?{trialSource:a.trialSource}:{}),did,observed:note,expected:a.proof||a.name,duration:elapsed(a)})
  const ex=g.experiments.find(x=>!x.feedback&&x.appliedTo===a.id)
  if(ex&&k!==4&&k!==2&&!wait&&v('evalChange')&&!['没有采用','还说不清'].includes(v('evalChange'))){ex.feedback=[v('evalChange'),note].filter(Boolean).join(' · ');log('验证改变',ex.change,ex.feedback,{source:e.id,guided:true})}
  if(db.use&&ex?.tal&&ex.tal.original===a.first&&e.did&&k!==2&&note&&['有帮助','没有帮助','还说不清'].includes(v('evalChange'))){
@@ -318,7 +356,7 @@ function saveResult(){
  if(wait&&k===3)g.hold={key:'window',act:a.id}
  else if(k<3)delete g.hold
  if(k===0&&(!a.checkRule||a.decision==='met')&&$('#also').checked){stage.done=true;log('已完成阶段',stage.name,'本人确认');let i=g.steps.findIndex(s=>!s.done);if(i!==-1)g.at=i}
- if(k===2){g.status='wait';g.act=action(v('followName'),'确认对方是否有新消息，决定要不要联系。','记录答复或下一次查询时间。',v('fd'),v('ft'),5);if(a.checkRule)g.act.checkRule=a.checkRule}
+ if(k===2){g.status='wait';g.act=action(v('followName'),'确认对方是否有新消息，决定要不要联系。','记录答复或下一次查询时间。',v('fd'),v('ft'),5);g.act.afterResult=e.id;if(a.checkRule)g.act.checkRule=a.checkRule}
  else if(k>=3){g.status='blocked';g.block=note||a.name}
  else g.status='next'
  store();draw()
@@ -326,10 +364,12 @@ function saveResult(){
  const done=counts(g)===g.steps.length
  show('结果已记入目标',`${hint(esc(note||a.name),what)}
  <p class="muted gap">${k===2?'保留之前的进展。下次回看时间为 '+esc(vTemp(g.act))+'。可在今日行动开启提醒。':k>=3?'一次结果只说明这次的情况。可以先休息，或看看哪里能调整。':done?'阶段已完成，请核对最初的达成标准。':'行动完成和目标达成分别确认。你可以继续、换路，或先停一下。'}</p>
- <div class="gap"></div>${addResultLinks(g,e)}${talControls(g,e)}${offerExperience(e)}${k===2?item('回到今天','保留这个跟进安排','close','today','','tile'):k>=3?item(focusData(g).label,focusData(g).why,focusData(g).cmd,'help','orange','tile'):done?item('核对目标成果',g.standard,'complete','flag','sea','tile'):item('安排下一步',g.steps[g.at].name,k===1?'remainder':'nextAct','plus','','tile')}
+ <div class="gap"></div>${outcomeNext(g)}${origPanel(g)}${workTrialOffer(g)}${resultGuideSlot(g,e)}
+ ${addResultLinks(g,e)}${talControls(g,e)}${offerExperience(e)}
  ${k===3?item('先照顾状态','先恢复，稍后决定是否复盘','guide:rest','heart','sea','tile'):k===4?item('条件有变化','错过时段、精力不足、重新考虑意愿','timing','clock','sea','tile'):item('复盘这一次','选择一项改变，看看下次有没有用','review:'+e.id,'sprout','sea','tile')}
  ${k===4&&!wait?item('重新安排这一步','保留动作，调整时间','retry','today','','tile'):k===3&&!wait?item('处理具体困难','查看相关条件和解决办法','block','today','','tile'):''}
  ${k!==2&&!done?`<div class="ctas">${link('核对目标','complete')}${link('先停在这里','close')}</div>`:''}`)
+ if(guideEligible(g))guideTick(g)
 }
 function vTemp(a){return a.date+' '+a.time}
 function complete(){
@@ -454,6 +494,11 @@ document.addEventListener('change',e=>{if(e.target.id==='conditionState'){
 }})
 function route(str){
  let [cmd,k]=str.split(':'),g=goal(),a=g.act
+ if(originalDispatch(cmd,k))return
+ if(typeof networkDispatch==='function'&&networkDispatch(cmd,k))return
+ if(cmd==='planBackup')return openFallback(g)
+ if(todayDispatch(cmd,k))return
+ if(typeof guideDispatch==='function'&&guideDispatch(cmd,k))return
  if(typeof workDispatch==='function'&&workDispatch(cmd,k))return
  if(cmd==='flow')return flowDispatch(k)
  if(v2Blocked(g)&&['start','live','clock','editAct','guide','retry','mark','nextAct','forstage','changePlan','saveAction','plan','applyEx','practice','forecast','ask','block','result','record'].includes(cmd))return route('flow:slot')
@@ -482,10 +527,11 @@ function route(str){
   break
  case 'switch':show('切换目标',db.goals.map(h=>item(h.title,(h.demo?'示例 · ':'')+label(h),'pick:'+h.id,'flag',h.id===db.id?'':'sea','tile',h.id===db.id?small('当前'):'' )).join('')+`<div class="ctas">${btn('新建目标','new','soft','plus')}${link('管理目标','tab:goals')}</div>`);break
  case 'edit':createGoal(true);break
+ case 'askNew':if(!v('gt'))return fail('请先写一句目标。');route('choose');askOptions('new');break
  case 'choose':if(!v('gt'))return fail('请先写一句目标。');pending={title:v('gt'),standard:v('gs'),why:v('gw'),source:pending.source};{let r=v('newBound');routeList('new',r?asPolicy(r,'verify',49):null,r?{ids:[49,48],kind:'plan',label:'核实必要条件'}:null)}break
  case 'updateGoal':if(!v('gt')||!v('gs'))return fail('请填写目标和达成标准。');if(!isClosed(g)){log('更新目标',v('gt'),'原标准 · '+g.standard+'\n新标准 · '+v('gs'));g.title=v('gt');g.standard=v('gs');g.why=v('gw');finish('已保存目标')}else fail('请先重新打开目标，再修改标准。');break
  case 'plan':routeList('switch');break
- case 'reroute':routeList(pending.mode,pending.policy,pending.routeBridge);break
+ case 'reroute':if(pending.ai&&suggestion?.routes?.length)optionsPage();else routeList(pending.mode,pending.policy,pending.routeBridge);break
  case 'route':draftPlan(k);break
  case 'changePlan':pending={mode:'edit'};draftPlan('edit');break
  case 'adopt':adopt();break

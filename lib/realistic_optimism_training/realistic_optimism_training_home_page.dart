@@ -16,12 +16,14 @@ import 'realistic_optimism_training_models.dart';
 import 'realistic_optimism_training_prompt_config.dart';
 
 class RealisticOptimismTrainingHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String scene;
   final String extraContext;
 
   const RealisticOptimismTrainingHomePage({
     super.key,
+    this.initialTab = 0,
     this.initialInput = '',
     this.scene = 'event_reframe',
     this.extraContext = '',
@@ -1820,6 +1822,7 @@ class _RealisticOptimismTrainingHomePageState extends State<RealisticOptimismTra
     final theme = Theme.of(context);
     return DefaultTabController(
       length: 8,
+      initialIndex: widget.initialTab.clamp(0, 7),
       child: Scaffold(
         appBar: AppBar(
           title: const Text('现实问题训练'),

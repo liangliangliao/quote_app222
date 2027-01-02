@@ -811,7 +811,15 @@ String _directionLabel(String direction) {
 
 class WoopActionManualWizardPage extends StatefulWidget {
   final ValueChanged<WoopActionCard>? onSaved;
-  const WoopActionManualWizardPage({super.key, this.onSaved});
+  final String initialWish, initialOutcome, initialObstacle, initialAction;
+  const WoopActionManualWizardPage({
+    super.key,
+    this.onSaved,
+    this.initialWish = '',
+    this.initialOutcome = '',
+    this.initialObstacle = '',
+    this.initialAction = '',
+  });
 
   @override
   State<WoopActionManualWizardPage> createState() => _WoopActionManualWizardPageState();
@@ -832,6 +840,15 @@ class _WoopActionManualWizardPageState extends State<WoopActionManualWizardPage>
   String _belongs = 'clear';
   String _direction = 'continue';
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wishCtrl.text = widget.initialWish;
+    _outcomeCtrl.text = widget.initialOutcome;
+    _obstacleCtrl.text = widget.initialObstacle;
+    _firstCtrl.text = widget.initialAction;
+  }
 
   @override
   void dispose() {

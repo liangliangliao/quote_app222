@@ -16,7 +16,8 @@ import 'nasa_media_detail_page.dart';
 /// - EPIC 地球（支持日期范围筛选，按天回溯加载，50 条分页）
 /// - 地球影像（Earth Assets：按经纬度 + 日期范围返回可用影像列表，50 条分页）
 class SpaceExplorerPage extends StatefulWidget {
-  const SpaceExplorerPage({super.key});
+  const SpaceExplorerPage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<SpaceExplorerPage> createState() => _SpaceExplorerPageState();
@@ -195,7 +196,7 @@ class _SpaceExplorerPageState extends State<SpaceExplorerPage>
 
     _translator = TranslationService();
 
-    _tabController = TabController(length: 7, vsync: this);
+    _tabController = TabController(length: 7, vsync: this, initialIndex: widget.initialTab.clamp(0, 6));
 
     // 先用本地时间做占位（如果用户设备时间不准，稍后会用 NASA 服务器时间修正）
     _applyDefaultRanges(DateTime.now());

@@ -51,10 +51,13 @@ class EvidenceGrowthHomePage extends StatefulWidget {
   const EvidenceGrowthHomePage(
       {super.key,
       this.initialTrialId = '',
+      this.initialTab = 0,
+      this.draft = '',
       this.initialInput = '',
       this.notification});
   final GrowthNotificationLink? notification;
-  final String initialTrialId;
+  final String initialTrialId, draft;
+  final int initialTab;
   final String initialInput;
   @override
   State<EvidenceGrowthHomePage> createState() => _EvidenceGrowthHomePageState();
@@ -64,7 +67,7 @@ class _EvidenceGrowthHomePageState extends State<EvidenceGrowthHomePage>
     with WidgetsBindingObserver {
   final _dao = EvidenceGrowthDao(database: AppDatabase.instance);
   late final _ai = EvidenceGrowthAiService(dao: _dao);
-  var _tab = 0;
+  late int _tab = widget.initialTab.clamp(0, 3);
   var _loading = true;
   String? _loadFailure;
   var _routing = false;
@@ -411,7 +414,7 @@ class _EvidenceGrowthHomePageState extends State<EvidenceGrowthHomePage>
           : IndexedStack(
               index: _tab,
               children: [
-                EvidenceGrowthJourneyHome(dao: _dao, onOpen: _openJourney),
+                EvidenceGrowthJourneyHome(dao: _dao, onOpen: _openJourney, draft: widget.draft),
                 _Review(recent: _recent, onOpen: _openTrial),
                 _Learning(
                     onApply: (text, nodeId) =>

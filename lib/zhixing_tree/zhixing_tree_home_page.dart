@@ -30,9 +30,12 @@ class ZhixingTreeHomePage extends StatefulWidget {
   const ZhixingTreeHomePage({
     super.key,
     this.initialAgentScene = '',
+    this.initialTab = 0,
+    this.initialGoal = '',
   });
 
-  final String initialAgentScene;
+  final String initialAgentScene, initialGoal;
+  final int initialTab;
 
   @override
   State<ZhixingTreeHomePage> createState() => _ZhixingTreeHomePageState();
@@ -145,7 +148,8 @@ class _ZhixingTreeHomePageState extends State<ZhixingTreeHomePage>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 5, vsync: this);
+    _tabs = TabController(length: 5, vsync: this, initialIndex: widget.initialTab.clamp(0, 4));
+    _goalController.text = widget.initialGoal;
     _challenges = _challengeFactory.buildAll();
     _initialize();
   }

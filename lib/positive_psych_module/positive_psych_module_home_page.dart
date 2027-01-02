@@ -8,7 +8,8 @@ import 'positive_psych_models.dart';
 import 'positive_psych_seed.dart';
 
 class PositivePsychModuleHomePage extends StatefulWidget {
-  const PositivePsychModuleHomePage({super.key});
+  const PositivePsychModuleHomePage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<PositivePsychModuleHomePage> createState() => _PositivePsychModuleHomePageState();
@@ -18,7 +19,7 @@ class _PositivePsychModuleHomePageState extends State<PositivePsychModuleHomePag
   final PositivePsychDao _dao = PositivePsychDao();
   final PositivePsychAiService _ai = PositivePsychAiService();
 
-  int _idx = 0;
+  late int _idx = widget.initialTab.clamp(0, 5).toInt();
   bool _loading = true;
   bool _promptedPersona = false;
   List<PositivePsychAction> _actions = <PositivePsychAction>[];

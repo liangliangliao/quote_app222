@@ -730,7 +730,7 @@ function precisionAssist(g){
 function detailRule(i){
  let g=goal(),r=inventory[i],n=focusData(g),direct=n.ids.includes(r.id),sources=inventory.filter(o=>o.to===r.id)
  const html=`<div class="row wrap">${small(modules[i][1]+' '+modules[i][3],'gray')}${small(r.type)}${direct?small('此刻相关','green'):''}</div>
- ${typeof workReady==='function'&&workReady(g)?`<div class="workChips">${workLabel(r.id)}${[19,20,21].includes(r.id)?'':btn('更多具体功能','pathV2:m'+r.id,'min','route')}</div>`:r.to?btn('按具体功能处理','pathV2:m'+r.id,'soft gap','route'):''}
+ ${origModuleBlock(r.id)}${typeof workReady==='function'&&workReady(g)?`<div class="workChips">${workLabel(r.id)}${[19,20,21].includes(r.id)?'':btn('更多具体功能','pathV2:m'+r.id,'min','route')}</div>`:r.to?btn('按具体功能处理','pathV2:m'+r.id,'soft gap','route'):''}
  ${allowedToAct(g)&&r.to?showSource(r.id):""}
  <div class="flowsteps"><div><small>什么时候介入</small><p>${esc(r.when)}</p></div>
  <div><small>什么时候跳过</small><p>${esc(r.skip)}</p></div>

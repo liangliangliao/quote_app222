@@ -14,6 +14,7 @@ import 'ui_helpers.dart';
 
 class EnemyHomePage extends StatelessWidget {
   const EnemyHomePage({
+    this.initialTab = 0,
     super.key,
     required this.presence,
     required this.voice,
@@ -22,6 +23,7 @@ class EnemyHomePage extends StatelessWidget {
     this.profileImporter,
   });
 
+  final int initialTab;
   final EnemyPresence presence;
   final EnemyVoiceOut voice;
   final EnemyReminder reminder;
@@ -51,6 +53,7 @@ class EnemyHomePage extends StatelessWidget {
       ),
       child: DefaultTabController(
         length: 7,
+        initialIndex: initialTab.clamp(0, 6),
         child: Scaffold(
           appBar: AppBar(
             backgroundColor: kEnemyBg,

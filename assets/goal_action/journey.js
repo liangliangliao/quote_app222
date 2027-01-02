@@ -8,7 +8,10 @@ function invoke(cmd,data={}){
  if(!embedded)return Promise.reject(Error('请在名人名言 App 的知行页面使用此服务。'))
  const request=uid()
  return new Promise((resolve,reject)=>{
-  replies.set(request,{resolve,reject})
+  const timer=['guide','ai','capabilityGraph'].includes(cmd)?setTimeout(()=>{
+   if(replies.delete(request))reject(Error('服务暂时没有响应，可重试或继续本地操作。'))
+  },cmd==='capabilityGraph'?12000:210000):null
+  replies.set(request,{resolve,reject,timer})
   postHost({...data,cmd,request})
  })
 }
@@ -20,6 +23,7 @@ function persistence(){
 }
 function receiveHost(data){
  const [kind,val]=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(data),x=>x.charCodeAt(0))))
+ if(kind==='originals'&&!booted){setOriginals(val);return}
  if(kind==='bootstrap'&&!booted){
   if(val)db=val
   else {db.welcome=true;db.use=false;db.schema=1}
@@ -27,13 +31,19 @@ function receiveHost(data){
  }
  if(kind==='reply'){
   const cb=replies.get(val.request);replies.delete(val.request)
+  if(cb?.timer)clearTimeout(cb.timer)
   if(cb)val.error?cb.reject(Error(val.error)):cb.resolve(val.result)
  }
  if(kind==='saved' && val>=savedSeq){savedSeq=val;if(val===saveSeq){local=true;if(hostWarning.startsWith('保存失败'))hostWarning=''}}
  if(kind==='saveError'&&val===saveSeq){local=false;hostWarning='保存失败，离开前请点页面下方重试或在设置中导出记录。'}
  if(kind==='warn')hostWarning=val
+ if(kind==='visibility'){
+  guideVisible=!!val
+  if(guideVisible&&booted&&!db.welcome)guideTick(goal())
+ }
  if(kind==='refresh'&&!D.open){draw();if(booted&&!db.welcome)sourceWatch(goal())}
  if(kind==='back'){
+  const net=$('#goalNetwork');if(net?.open){net.close();return}
   if(D.open)close()
   else if(tab!=='today')goTo('today')
   else postHost({cmd:'home'})
@@ -52,7 +62,7 @@ function receiveHost(data){
 }
 function welcomePage(){
  return `<section class="hero intro"><span class="label">知行 · 目标与行动</span><h1>想让哪件事<br>真正发生？</h1><p class="hin">写下一个愿望，选好第一步。<br>过程中遇到困难，我们再一起调整。</p><div class="ctas">${btn('创建我的目标','new','primary','plus')}${btn('先看求职示例','demo')}</div></section>
- <section class="panel gap">${item('接着以前的目标做','从向己、六模块、待办、未来军师或知行树选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
+ ${origPanel(goal())}<section class="panel gap">${item('接着以前的目标做','从向己、六模块、待办、未来军师或知行树选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
 }
 function launchers(g){
  if(isClosed(g)||g.status==='paused')return btn('解决单个问题','one','min','help')
@@ -138,12 +148,18 @@ function askOptions(mode='current',draft){
  '目标 · '+(newGoal?pending.title:g.title),'达成标准 · '+(newGoal?pending.standard:g.standard),
  '本人意愿与限制 · '+((newGoal?pending.why:g.why)||'未填'),
  '优先条件 · '+((newGoal?pending:g).policy?.rule||'未指定'),
- ...(newGoal?[]:['行动 · '+a.name,'当前情况 · '+focusData(g).name,
-  '必要前提 · '+(a.need||'尚未指定'),'最近事实 · '+(lastFact(g)?.observed||'暂无')])
+ ...(newGoal?[]:['计划阶段 · '+(g.steps[g.at]?.name||'未指定'),
+  '已有阶段 · '+g.steps.map(step=>step.name).join(' / ').slice(0,400),
+  '行动 · '+a.name,'第一步 · '+(a.first||'未指定'),'现实完成依据 · '+(a.proof||'未指定'),
+  '当前情况 · '+focusData(g).name,
+  '必要前提 · '+(a.need||'尚未指定')+(a.need?'（'+(a.checked?'已核对':'待核对')+'）':''),
+  '当前时间安排 · '+(a.date||'未定')+' '+(a.time||''),
+  '最近事实 · '+guideLastObservation(g),guideReceiptSummary(g)])
  ].join('\n'))
- show(one?'解决眼前的问题':'请 AI 帮我想办法',
+ show(one?'解决眼前的问题':newGoal?'AI · 从全 APP 选择实现目标的路线':'请 AI 帮我想办法',
   field('question',one?'哪件事需要解决？':'检查下面的内容，删掉不想发送的信息',prompt,one?'例如，瓶盖拧不开，怎样安全打开？':'补充具体困难','area','style="min-height:155px"')+
   '<p class="muted slim">调用 App 里配置的模型，需要联网。结果仅供核对和选择。</p>'+
+  (one&&guideEligible(g)?btn('关联当前目标，比较可用做法','problemForGoal','soft','route'):'')+
   (one?btn('先用本地方法','manualProblem','soft'):btn('继续用本地路线',newGoal?'backRoutes':'plan','soft'))+
   (one?(db.problems||[]).slice(0,10).map((r,i)=>item(r.q,r.result+' · '+r.fact,'problemHistory:'+i,'note')).join(''):''),
   '预览并发送','generate:'+mode)
@@ -154,16 +170,22 @@ async function generate(mode){
  const g=goal(),token=stampScope(g)
  show('正在整理可选方案',hint(esc(question))+'<p class="muted">返回后，迟到的回答不会改动你的计划。</p>'+btn('返回编辑','cancelRequest','soft'))
  const ver=sheetVersion
- suggestion={mode,question,token}
+ suggestion={mode,question,token,operationScope:aiOperationScope(g)}
  try{
-  const result=await invoke('ai',{question,problem:mode==='one'})
-  if(ver!==sheetVersion||!sameStage(goal(),token)||goal().act.id!==token.act)return
+  const result=await invoke('ai',{question,problem:mode==='one',...(mode==='current'?{allowed:guideAvailability(g).allowed}:mode==='new'?{allowed:initialGuideOptions()}:{})})
+  if(ver!==sheetVersion||!sameStage(goal(),token)||goal().act.id!==token.act||suggestion.operationScope!==aiOperationScope(goal()))return
   if(!result)return askOptions(mode,question)
   suggestion.routes=result.routes.map(r=>({
     name:String(r.name),why:String(r.why),cost:String(r.cost),items:r.items.slice(0,30),
-    first:String(r.first),hint:String(r.hint||''),proof:String(r.proof),need:String(r.need||'')
+    first:String(r.first),hint:String(r.hint||''),proof:String(r.proof),need:String(r.need||''),
+    operationId:guideText(r.operationId,18),operationReason:guideText(r.operationReason,260),
+    fallback:guideText(r.fallback,480),milestones:Array.isArray(r.milestones)?r.milestones:[]
   }))
+  if(mode==='new'){delete pending.entryChoice;delete pending.manualChoice}
   suggestion.analysis=result.analysis
+  suggestion.recommendations=aiOperationChoices(result.recommendations)
+  suggestion.nextQuestion=typeof result.nextQuestion==='string'?result.nextQuestion:''
+  suggestion.jev=result.jev
   optionsPage()
  }catch(e){
   if(sheetVersion===ver){askOptions(mode,question);fail(e.message)}
@@ -172,19 +194,22 @@ async function generate(mode){
 function optionsPage(){
  const {question,mode,analysis,routes}=suggestion
  show(mode==='one'?'可以怎样验证':'比较可选路线',
-  hint(esc(analysis||question),'先核对前提')+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
+  hint(esc(analysis||question),'先核对前提')+(suggestion.nextQuestion?'<div class="guideClarify"><strong>'+esc(suggestion.nextQuestion)+'</strong>'+field('answer','补充情况（可选）','','只有你确认后才会发送')+btn('补充后重新比较','refineAI','soft min')+'</div>':'' )+
+   (routes.length?'<h3 class="gap">'+(mode==='one'?'核实方法':'可选计划')+'</h3>':'')+routes.map((r,i)=>`<section class="panel gap"><h3>${esc(r.name)}</h3>
    <p>${esc(r.why)}</p><p class="muted">代价与边界 · ${esc(r.cost)}</p>${r.need?hint(esc(r.need),'先确认'):''}
-   <ol>${r.items.map(x=>'<li>'+esc(x)+'</li>').join('')}</ol>
+   ${routeSummary(r)}${mode==='one'?'':routeStart(r,suggestion.recommendations)}
    <p>先做 · ${esc(r.first)}</p><p>验证 · ${esc(r.proof)}</p>
    ${btn(mode==='one'?'记录这次尝试':'按这条路线起草计划','pickAI:'+i,'soft')}</section>`).join('')+
-   btn('我想换个问法','cancelRequest')+btn('暂不采用','close','text'))
+   (mode==='one'||!suggestion.recommendations?.length?'':'<details class="stepDetail" '+(pending.manualChoice?'open':'')+'><summary>比较其他工具，自选起点</summary>'+aiCapabilitySection(mode,suggestion.recommendations,suggestion.jev)+'</details>')+
+   btn('我想换个问法','cancelRequest')+btn('暂不采用',mode==='new'?'backRoutes':'close','text'))
 }
 function chooseAI(i){
  const {mode,routes,token,question}=suggestion,r=routes[i]
  if(mode==='one')return problemForm(question,r.first,r.proof)
  const g=goal()
- if(!sameStage(g,token)||token.act!==g.act.id)return notify('当前任务已改变，请重新选择')
+ if(!r||!sameStage(g,token)||token.act!==g.act.id||suggestion.operationScope!==aiOperationScope(g))return notify('当前任务已改变，请重新选择')
  if(mode!=='new')pending={mode:'switch',policy:g.policy}
+ if(!pending.manualChoice)pending.entryChoice=routeOperation(r,suggestion.recommendations)
  const rule=pending.policy?.rule
  pending.routes=[{...r,...(rule?{need:[rule,r.need].filter(Boolean).join('。')}:{})}]
  pending.ai=true;draftPlan(0)
@@ -280,12 +305,32 @@ function serviceRoute(cmd,k){
  case 'experimentFrom':trySource(k);break
  case 'alerts':alerts().catch(handleError);break
  case 'one':askOptions('one');break
+ case 'problemForGoal':{
+  const q=v('question')
+  if(!q.trim())return fail('请描述当前遇到的问题。')
+  if(!guideEligible(g))return notify('请先选定一个正在处理的个人目标')
+  // Explicit editable preview; do not send or adopt anything automatically.
+  askOptions('current',guideContext(g)+'\n用户当前遇到的具体问题：'+q)
+  break
+ }
+ case 'refineAI':{
+  if(!suggestion||!v('answer'))return fail('请先补充一句实际情况。')
+  askOptions(suggestion.mode,suggestion.question+'\n需要澄清　'+suggestion.nextQuestion+'\n本人回答　'+v('answer'))
+  break
+ }
  case 'newAI':askOptions('new');break
  case 'ask':askOptions();break
  case 'backRoutes':routeList('new',pending.policy,pending.routeBridge);break
  case 'cancelRequest':askOptions(suggestion.mode,suggestion.question);break
  case 'generate':generate(k);break
  case 'pickAI':chooseAI(+k);break
+ case 'pickCapability':chooseAICapability(k);break
+ case 'guidePrefer':guidePrefer(k);break
+ case 'guideInitialPick':guideInitialPick();break
+ case 'guideEnable':guideEnable().catch(handleError);break
+ case 'guideDisable':guideDisable();break
+ case 'guideRetry':guideRetry();break
+ case 'guidePick':guidePick(k);break
  case 'manualProblem':problemForm(v('question'));break
  case 'saveProblem':saveProblem();break
  case 'problemHistory':{

@@ -442,7 +442,8 @@ class _PromptEditorTile extends StatelessWidget {
 }
 
 class OneNoteSyncPage extends StatefulWidget {
-  const OneNoteSyncPage({super.key});
+  const OneNoteSyncPage({super.key, this.pickTitle = false});
+  final bool pickTitle;
 
   @override
   State<OneNoteSyncPage> createState() => _OneNoteSyncPageState();
@@ -516,7 +517,9 @@ class _OneNoteSyncPageState extends State<OneNoteSyncPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
+          if (widget.pickTitle)
+            const Text('选择已同步的笔记本和分区，可预览页面。仅带回你选的标题，不含正文和附件。')
+          else Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -553,7 +556,12 @@ class _OneNoteSyncPageState extends State<OneNoteSyncPage> {
                     subtitle: Text('分区 ${n.sectionCount} 个 · 页面 ${n.pageCount} 个\n最后修改：${_formatTime(n.lastModifiedTime)}'),
                     isThreeLine: true,
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OneNoteNotebookPage(notebookId: n.id))),
+                    onTap: () async {
+                      final choice = await Navigator.push<(String, String)>(context, MaterialPageRoute(
+                        builder: (_) => OneNoteNotebookPage(notebookId: n.id, pickTitle: widget.pickTitle),
+                      ));
+                      if (widget.pickTitle && choice != null && context.mounted) Navigator.pop(context, choice);
+                    },
                   ),
                 )),
         ],
@@ -563,7 +571,8 @@ class _OneNoteSyncPageState extends State<OneNoteSyncPage> {
 }
 
 class OneNoteNotebookPage extends StatefulWidget {
-  const OneNoteNotebookPage({super.key, required this.notebookId});
+  const OneNoteNotebookPage({super.key, required this.notebookId, this.pickTitle = false});
+  final bool pickTitle;
   final String notebookId;
 
   @override
@@ -614,7 +623,12 @@ class _OneNoteNotebookPageState extends State<OneNoteNotebookPage> {
                     title: Text(s.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text('页面 ${s.pageCount} 个 · 最后修改：${_formatTime(s.lastModifiedTime)}'),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OneNoteSectionPage(sectionId: s.id))),
+                    onTap: () async {
+                      final choice = await Navigator.push<(String, String)>(context, MaterialPageRoute(
+                        builder: (_) => OneNoteSectionPage(sectionId: s.id, pickTitle: widget.pickTitle),
+                      ));
+                      if (widget.pickTitle && choice != null && context.mounted) Navigator.pop(context, choice);
+                    },
                   ),
                 )),
         ],
@@ -624,7 +638,8 @@ class _OneNoteNotebookPageState extends State<OneNoteNotebookPage> {
 }
 
 class OneNoteSectionPage extends StatefulWidget {
-  const OneNoteSectionPage({super.key, required this.sectionId});
+  const OneNoteSectionPage({super.key, required this.sectionId, this.pickTitle = false});
+  final bool pickTitle;
   final String sectionId;
 
   @override
@@ -698,7 +713,12 @@ class _OneNoteSectionPageState extends State<OneNoteSectionPage> {
                       title: Text(p.title.isEmpty ? '未命名页面' : p.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text('${_summary(p.plainText)}\n附件 ${p.attachmentCount} 个 · ${_formatTime(p.lastModifiedTime)}', maxLines: 3, overflow: TextOverflow.ellipsis),
                       isThreeLine: true,
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: widget.pickTitle
+                          ? TextButton(
+                              onPressed: p.title.trim().isEmpty ? null : () => Navigator.pop(context, (p.id, p.title)),
+                              child: const Text('带回标题'),
+                            )
+                          : const Icon(Icons.chevron_right),
                       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OneNotePageDetailPage(pageId: p.id))),
                     ),
                   )),

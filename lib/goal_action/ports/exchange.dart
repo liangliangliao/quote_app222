@@ -68,64 +68,123 @@ class Exchange {
     });
   }
 
-  Future<WorkOrder> prepare(Document query, {BuildContext? context}) async {
+  Future<WorkOrder> prepare(Document query,
+      {BuildContext? context,
+      bool original = false,
+      void Function(String)? collectExcerpt}) async {
     final module = query['module'] as int;
-    final operation = query['operation'] as String? ??
-        (module == 37
-            ? '37.tree'
-            : module == 49
-                ? '49.2'
-                : '$module.work');
+    final operation = original
+        ? '$module.original'
+        : query['operation'] as String? ??
+            (module == 37
+                ? '37.tree'
+                : module == 49
+                    ? '49.2'
+                    : '$module.work');
     if (!operation.startsWith('$module.') ||
-        !RegExp(r'^\d+\.(work|tree|\d+)$').hasMatch(operation))
+        !original && !RegExp(r'^\d+\.(work|tree|\d+)$').hasMatch(operation))
       throw ArgumentError('Unknown operation');
     if (module < 1 || module > 63) throw ArgumentError('Invalid module');
     await _ensure();
     return db.transaction((tx) async {
       final session = await _read(tx, query);
       final g = session.goal, a = session.action;
-      final shared = const {42, 52, 53, 58, 60}.contains(module);
+      final shared = !original && const {42, 52, 53, 58, 60}.contains(module);
       final investigation = const {'49.2', '49.7', '49.8'}.contains(operation);
       final previous = await tx.query(table,
           where: investigation
               ? "scope=? AND module=? AND operation IN ('49.2','49.7','49.8')"
               : shared
-                  ? 'scope=? AND module=?'
+                  ? 'scope=? AND module=? AND operation<>?'
                   : 'scope=? AND module=? AND operation=?',
           whereArgs: [
             session.scope,
             module,
-            if (!shared && !investigation) operation
+            if (shared) '$module.original' else if (!investigation) operation
           ],
           orderBy: 'seq DESC',
-          limit: 1);
+          // One action can have several attempts. A user may revisit an
+          // earlier observation after reflecting on a more recent one.
+          limit: module == 42 ? null : 1);
       WorkResult? source;
       int sourceModule = 0;
-      if (query['source'] != null) {
+      final sourceSeq = query['source'];
+      var sourceScope = session.scope;
+      if (sourceSeq != null) {
+        if (sourceSeq is! int || sourceSeq < 1) throw StateError(_stale);
+        // An old experiment can be checked only from its immediate successor.
+        // The target cannot supply another goal's or another stage's source.
+        final prior = session.priorTrialScope(operation, sourceSeq);
+        if (prior != null) sourceScope = prior;
+        if (session.isWithdrawn(sourceSeq)) throw StateError(_stale);
         final rows = await tx.query(table,
             where: 'scope=? AND seq=?',
-            whereArgs: [session.scope, query['source']],
+            whereArgs: [sourceScope, sourceSeq],
             limit: 1);
         if (rows.isEmpty) throw StateError(_stale);
         sourceModule = rows.single['module'] as int;
         source = WorkResult.fromJson(_view(rows.single));
+        if (sourceScope != session.scope &&
+            (rows.single['operation'] != '35.1' ||
+                sourceModule != 35 ||
+                _text(source.data['reviewId']).isEmpty ||
+                _text(source.data['trialId']).isEmpty ||
+                source.recordId != source.data['trialId'] ||
+                !session.matchesTrial(sourceSeq, source.data))) {
+          throw StateError(_stale);
+        }
       }
-      final fact = (g['events'] as List)
-          .cast<Document>()
-          .where((e) =>
-              e['act'] == a['id'] &&
-              e['rev'] == g['rev'] &&
-              e['withdrawn'] != true &&
-              _text(e['objectId']) == _text(g['fulfil']?['objectId']) &&
-              (e['result'] == true ||
-                  e['fact'] == true ||
-                  e['v2Import'] != null) &&
-              _text(e['observed']).isNotEmpty)
-          .firstOrNull;
+      final fact = session.latestOutcome;
+      final observed = _text(source?.data['observed']);
+      // Only an explicit observation for this exact later trial can prefill
+      // its comparison. Never copy the failure that motivated the trial.
+      final checkingTrial = sourceModule == 35 && operation == '46.7';
+      final linkedOutcome = checkingTrial &&
+          sourceScope != session.scope &&
+          fact?['trialSource'] == sourceSeq &&
+          fact?['result'] == true &&
+          fact?['did'] == true &&
+          fact?['actionName'] == a['name'] &&
+          fact?['stage'] == session.stage &&
+          fact?['v2Import'] == null &&
+          fact?['source'] == null &&
+          fact?['transfer'] == null;
+      final observation = checkingTrial
+          ? (linkedOutcome ? _text(fact?['observed']) : '')
+          : source?.kind == 'fact'
+              ? (observed.isEmpty ? source!.text : observed)
+              : (sourceModule == 46 && module == 42)
+                  ? observed
+                  : _text(fact?['observed']);
+      final attempt = source?.kind == 'fact'
+          ? _key([session.scope, 'receipt', sourceSeq])
+          : sourceModule == 46 && module == 42
+              ? (_text(source?.data['attempt']).isEmpty
+                  ? _key([session.scope, 'receipt', sourceSeq])
+                  : _text(source?.data['attempt']))
+              : session.attempt;
+      WorkResult? previousResult;
+      for (final row in previous) {
+        final result = WorkResult.fromJson(_view(row));
+        if (module == 42) {
+          if (session.isWithdrawn(row['seq'] as int)) continue;
+          // Legacy cards predate the attempt key. Only use one when the
+          // latest known event was already present at the time of save.
+          final eventTime = fact?['at'];
+          final legacy = !result.data.containsKey('attempt') &&
+              source == null &&
+              eventTime is int &&
+              eventTime <= (row['created'] as int);
+          if (!legacy && _text(result.data['attempt']) != attempt) continue;
+        }
+        previousResult = result;
+        break;
+      }
       final need = _text(source?.data['need']);
       final at = g['at'];
       return WorkOrder(
         context: context, db: db, module: module, linkId: session.link(module),
+        collectExcerpt: original ? collectExcerpt : null,
         operation: operation,
         binding: {
           'goal': g['id'],
@@ -136,6 +195,8 @@ class Exchange {
         },
         sourceId: source?.recordId ?? '', sourceText: source?.text ?? '',
         sourceModule: sourceModule, sourceData: source?.data ?? const {},
+        sourceSeq: sourceSeq as int?, sourceScope: sourceScope,
+        reviewLink: _key([sourceScope, 42]), attempt: attempt,
         goal: _text(g['title']), action: _text(a['name']),
         standard: _text(g['standard']),
         object: _text(g['fulfil']?['label']),
@@ -145,11 +206,9 @@ class Exchange {
         first: _text(source?.next).isEmpty ? _text(a['first']) : source!.next,
         need: need.isEmpty ? _text(a['need']) : need, proof: _text(a['proof']),
         // A suggestion is never forwarded as an observed outcome.
-        fact: source?.kind == 'fact' ? source!.text : _text(fact?['observed']),
+        fact: observation,
         date: _text(a['date']), time: _text(a['time']),
-        previous: previous.isEmpty
-            ? null
-            : WorkResult.fromJson(_view(previous.single)),
+        previous: previousResult,
         fingerprint: session.fingerprint,
       );
     });
@@ -157,7 +216,18 @@ class Exchange {
 
   Future<void> check(Document query, WorkOrder order) async {
     final state = await _read(db, query);
-    if (state.fingerprint != order.fingerprint ||
+    if (query['module'] != order.module ||
+        query['operation'] != null && query['operation'] != order.operation ||
+        query['source'] != order.sourceSeq ||
+        (order.sourceSeq != null &&
+            order.sourceScope != state.scope &&
+            !state.matchesTrial(order.sourceSeq!, order.sourceData)) ||
+        (order.sourceSeq != null &&
+            (state.isWithdrawn(order.sourceSeq!) ||
+                (state.priorTrialScope(order.operation, order.sourceSeq!) ??
+                        state.scope) !=
+                    order.sourceScope)) ||
+        state.fingerprint != order.fingerprint ||
         state.link(order.module) != order.linkId) throw StateError(_stale);
   }
 
@@ -174,7 +244,9 @@ class Exchange {
       query['name']
     ]);
     if (_key([scope, order.module]) != order.linkId ||
-        order.module != query['module']) throw StateError(_stale);
+        order.module != query['module'] ||
+        query['operation'] != null && query['operation'] != order.operation ||
+        order.sourceSeq != query['source']) throw StateError(_stale);
     final body = jsonEncode(result.toJson());
     return db.transaction((tx) async {
       final root = await tx.query(JourneyStore.table, where: 'slot=1');
@@ -184,7 +256,8 @@ class Exchange {
       final source = query['source'];
       if (source != null &&
           (await tx.query(table,
-                  where: 'seq=? AND scope=?', whereArgs: [source, scope]))
+                  where: 'seq=? AND scope=?',
+                  whereArgs: [source, order.sourceScope]))
               .isEmpty) throw StateError(_stale);
       final last = await tx.query(table,
           where: 'scope=? AND module=? AND operation=?',
@@ -221,15 +294,89 @@ class _Session {
         action['name']
       ]);
   String link(int module) => _key([scope, module]);
+  Iterable<Document> get events => (goal['events'] as List).cast<Document>();
+  bool isWithdrawn(int seq) => events.any((e) =>
+      e['withdrawn'] == true &&
+      (e['transfer']?['id'] == seq || e['appliedReceipt'] == seq));
+
+  String get stage {
+    final index = goal['at'], steps = goal['steps'] as List;
+    return index is int && index >= 0 && index < steps.length
+        ? _text(steps[index]['name'])
+        : '';
+  }
+
+  bool matchesTrial(int seq, Document data) {
+    final r = events
+        .where((e) => e['transfer']?['id'] == seq)
+        .firstOrNull?['transfer'];
+    return action['trialSource'] == seq &&
+        action['first'] == data['response'] &&
+        action['proof'] == data['check'] &&
+        r?['module'] == 35 &&
+        r['operation'] == '35.1' &&
+        r['recordId'] == data['trialId'] &&
+        r['data']?['reviewId'] == data['reviewId'] &&
+        r['data']?['trialId'] == data['trialId'];
+  }
+
+  // A new result with no description must not inherit an older observation.
+  Document? get latestOutcome => events
+      .where((e) =>
+          e['act'] == action['id'] &&
+          e['rev'] == goal['rev'] &&
+          (e['stage'] == null || e['stage'] == stage) &&
+          (e['actionName'] == null || e['actionName'] == action['name']) &&
+          (e['fieldAction']?['name'] == null ||
+              e['fieldAction']['name'] == action['name']) &&
+          e['withdrawn'] != true &&
+          _text(e['objectId']) == _text(goal['fulfil']?['objectId']) &&
+          (e['result'] == true || e['fact'] == true || e['v2Import'] != null))
+      .firstOrNull;
+  String get attempt {
+    final e = latestOutcome;
+    if (e == null) return '';
+    if (e['appliedReceipt'] is int)
+      return _key([scope, 'receipt', e['appliedReceipt']]);
+    return _key([scope, 'event', e['id'], e['at'], e['kind'], e['observed']]);
+  }
+
+  String? priorTrialScope(String op, int seq) {
+    if (op != '46.7' ||
+        _text(action['previous']).isEmpty ||
+        action['previous'] == action['id']) return null;
+    final e = events.where((e) => e['transfer']?['id'] == seq).firstOrNull;
+    if (e == null || e['act'] != action['previous']) return null;
+    final at = goal['at'], steps = goal['steps'] as List;
+    if (at is! int ||
+        at < 0 ||
+        at >= steps.length ||
+        e['stage'] != steps[at]['name'] ||
+        e['rev'] != goal['rev'] ||
+        _text(e['objectId']) != _text(goal['fulfil']?['objectId']) ||
+        _text(e['actionName']).isEmpty ||
+        e['withdrawn'] == true ||
+        e['transfer']['operation'] != '35.1') throw StateError(_stale);
+    return _key([
+      goal['id'],
+      goal['rev'],
+      _text(e['objectId']),
+      e['act'],
+      e['actionName']
+    ]);
+  }
+
   String get fingerprint => _key([
         scope,
         goal['status'],
         goal['title'],
         goal['standard'],
         goal['at'],
+        stage,
         goal['hold'],
         goal['slot'],
         goal['help'],
+        attempt,
         action
       ]);
 }

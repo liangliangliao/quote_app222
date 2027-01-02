@@ -35,11 +35,13 @@ class _DefenseCompassSceneSpec {
 }
 
 class DefenseCompassHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String initialScene;
 
   const DefenseCompassHomePage({
     super.key,
+    this.initialTab = 0,
     this.initialInput = '',
     this.initialScene = 'event_analysis',
   });
@@ -345,7 +347,7 @@ class _DefenseCompassHomePageState extends State<DefenseCompassHomePage> with Si
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 11, vsync: this);
+    _tabs = TabController(length: 11, vsync: this, initialIndex: widget.initialTab.clamp(0, 10));
     _scene = _sceneSpecs.containsKey(widget.initialScene) ? widget.initialScene : 'event_analysis';
     final spec = _specFor(_scene);
     _outputMode = spec.outputMode;

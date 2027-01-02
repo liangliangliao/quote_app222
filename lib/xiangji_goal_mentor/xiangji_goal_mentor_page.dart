@@ -35,8 +35,14 @@ class XiangjiGoalMentorPage extends StatefulWidget {
     this.dao,
     this.knowledgeRepository,
     this.engine,
+    this.initialTab = 0,
+    this.initialGoal = '',
+    this.initialOutcome = '',
+    this.initialObstacle = '',
   });
 
+  final int initialTab;
+  final String initialGoal, initialOutcome, initialObstacle;
   final XiangjiGoalMentorDao? dao;
   final XiangjiKnowledgeRepository? knowledgeRepository;
   final XiangjiGoalMentorEngine? engine;
@@ -65,6 +71,7 @@ class _XiangjiGoalMentorPageState extends State<XiangjiGoalMentorPage> {
   bool _working = false;
   String _error = '';
   int _tabIndex = 0;
+  bool _importDraft = false;
   XiangjiKnowledgeCatalog? _catalog;
   XiangjiGoal? _goal;
   XiangjiDailyStep? _step;
@@ -105,6 +112,13 @@ class _XiangjiGoalMentorPageState extends State<XiangjiGoalMentorPage> {
   @override
   void initState() {
     super.initState();
+    _tabIndex = widget.initialTab.clamp(0, 3);
+    _importDraft = widget.initialGoal.trim().isNotEmpty;
+    if (_importDraft) {
+      _goalController.text = widget.initialGoal;
+      _outcomeController.text = widget.initialOutcome;
+      _obstacleController.text = widget.initialObstacle;
+    }
     _dao = widget.dao ?? XiangjiGoalMentorDao();
     _knowledge = widget.knowledgeRepository ?? XiangjiKnowledgeRepository();
     _engine = widget.engine ?? XiangjiGoalMentorEngine();
@@ -921,6 +935,7 @@ class _XiangjiGoalMentorPageState extends State<XiangjiGoalMentorPage> {
       );
       if (!mounted) return;
       setState(() {
+        _importDraft = false;
         _draft = null;
         _planBundle = null;
         _selectedPlanRoute = null;
@@ -2238,7 +2253,7 @@ class _XiangjiGoalMentorPageState extends State<XiangjiGoalMentorPage> {
   }
 
   Widget _buildToday() {
-    if (_goal == null) return _buildOnboarding();
+    if (_goal == null || _importDraft) return _buildOnboarding();
     if (_requiresMentorReselection) {
       return RefreshIndicator(
         onRefresh: _reload,
