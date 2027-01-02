@@ -51,6 +51,7 @@ class EnemyEntry {
   }
 
   static Widget build({
+    int initialTab = 0,
     required Database db,
     EnemyOracle oracle = const LocalFactOracle(),
     EnemyTalker? talker,
@@ -61,6 +62,7 @@ class EnemyEntry {
     GrowthProfileImporter? profileImporter,
   }) {
     return _EnemyLoader(
+      initialTab: initialTab,
       db: db,
       oracle: oracle,
       talker: talker,
@@ -75,6 +77,7 @@ class EnemyEntry {
 
 class _EnemyLoader extends StatefulWidget {
   const _EnemyLoader({
+    required this.initialTab,
     required this.db,
     required this.oracle,
     required this.talker,
@@ -85,6 +88,7 @@ class _EnemyLoader extends StatefulWidget {
     this.profileImporter,
   });
 
+  final int initialTab;
   final Database db;
   final EnemyOracle oracle;
   final EnemyTalker? talker;
@@ -119,6 +123,7 @@ class _EnemyLoaderState extends State<_EnemyLoader> {
           );
         }
         return EnemyHomePage(
+          initialTab: widget.initialTab,
           presence: presence,
           voice: widget.voice,
           reminder: widget.reminder,

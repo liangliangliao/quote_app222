@@ -15,12 +15,14 @@ import 'sustainable_excellence_todo_bridge.dart';
 
 class SustainableExcellenceHomePage extends StatefulWidget {
   final String initialInput;
+  final String initialTask;
   final String source;
   final String extraContext;
 
   const SustainableExcellenceHomePage({
     super.key,
     this.initialInput = '',
+    this.initialTask = '',
     this.source = 'manual',
     this.extraContext = '',
   });
@@ -141,7 +143,7 @@ class _SustainableExcellenceHomePageState extends State<SustainableExcellenceHom
       if (!mounted) return;
       _goalCtrl.clear();
       _stateCtrl.clear();
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SustainableExcellenceCaseDetailPage(item: result.item)));
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _caseTool(result.item)));
       await _load();
     } catch (e) {
       _toast('生成失败：$e');
@@ -149,6 +151,12 @@ class _SustainableExcellenceHomePageState extends State<SustainableExcellenceHom
       if (mounted) setState(() => _generating = false);
     }
   }
+
+  Widget _caseTool(SustainableExcellenceCase item) => switch (widget.initialTask) {
+    '完美主义检查' => SustainablePerfectionismTrainingPage(item: item),
+    '过程重构' => SustainableProcessTrainingPage(item: item),
+    _ => SustainableExcellenceCaseDetailPage(item: item, initialTask: widget.initialTask),
+  };
 
   Future<void> _clearAll() async {
     final ok = await showDialog<bool>(
@@ -276,6 +284,23 @@ class _SustainableExcellenceHomePageState extends State<SustainableExcellenceHom
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                 children: <Widget>[
+                  if (widget.initialTask.isNotEmpty) ...[
+                    Text(widget.initialTask, style: Theme.of(context).textTheme.titleLarge),
+                    if (widget.initialTask != '建立卓越实验' && _cases.isNotEmpty) ...[
+                      const Text('选择要处理的案例，或在下方新建'),
+                      for (final item in _cases)
+                        ListTile(
+                          title: Text(item.title),
+                          subtitle: Text(item.userGoal, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _caseTool(item)));
+                            if (mounted) await _load();
+                          },
+                        ),
+                    ],
+                    _InputCard(goalCtrl: _goalCtrl, stateCtrl: _stateCtrl, generating: _generating, onGenerate: _generate),
+                  ] else ...[
                   _HeroCard(aiLabel: aiLabel),
                   const SizedBox(height: 12),
                   _StatsGrid(counts: _counts),
@@ -324,6 +349,7 @@ class _SustainableExcellenceHomePageState extends State<SustainableExcellenceHom
                           await _load();
                         },
                       ),
+                  ],
                 ],
               ),
             ),
@@ -333,7 +359,8 @@ class _SustainableExcellenceHomePageState extends State<SustainableExcellenceHom
 
 class SustainableExcellenceCaseDetailPage extends StatefulWidget {
   final SustainableExcellenceCase item;
-  const SustainableExcellenceCaseDetailPage({super.key, required this.item});
+  final String initialTask;
+  const SustainableExcellenceCaseDetailPage({super.key, required this.item, this.initialTask = ''});
 
   @override
   State<SustainableExcellenceCaseDetailPage> createState() => _SustainableExcellenceCaseDetailPageState();
@@ -561,6 +588,33 @@ class _SustainableExcellenceCaseDetailPageState extends State<SustainableExcelle
   @override
   Widget build(BuildContext context) {
     final selectedType = _item.selectedExperimentType;
+    if (widget.initialTask == '恢复计划' || widget.initialTask == '行动实验与待办') {
+      final recovery = widget.initialTask == '恢复计划';
+      final plan = _item.recoveryPlan;
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.initialTask)),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Text(_item.title, style: Theme.of(context).textTheme.titleLarge),
+          if (recovery) ...[
+            _InfoLine(label: '推荐节律', text: plan.recommendedRhythm),
+            _MiniTitle('微恢复'), _BulletList(plan.microRecovery),
+            _MiniTitle('中恢复'), _BulletList(plan.mediumRecovery),
+            _MiniTitle('深恢复'), _BulletList(plan.deepRecovery),
+            FilledButton(onPressed: () => _record('recovery'), child: const Text('记录恢复')),
+          ] else ...[
+            for (final exp in _item.actionExperiments)
+              _ExperimentCard(
+                exp: exp,
+                selected: selectedType == exp.type,
+                onSelect: () => _selectExperiment(exp),
+                onRun: () => _runExperiment(exp),
+                onWriteTodo: () => _writeExperimentTodo(exp),
+              ),
+            OutlinedButton(onPressed: _writeNextTodo, child: const Text('将下一步写入待办')),
+          ],
+        ]),
+      );
+    }
     return Scaffold(
       backgroundColor: const Color(0xFFF7F7FB),
       appBar: AppBar(

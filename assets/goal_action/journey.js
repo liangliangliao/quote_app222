@@ -23,6 +23,7 @@ function persistence(){
 }
 function receiveHost(data){
  const [kind,val]=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(data),x=>x.charCodeAt(0))))
+ if(kind==='originals'&&!booted){setOriginals(val);return}
  if(kind==='bootstrap'&&!booted){
   if(val)db=val
   else {db.welcome=true;db.use=false;db.schema=1}
@@ -61,7 +62,7 @@ function receiveHost(data){
 }
 function welcomePage(){
  return `<section class="hero intro"><span class="label">知行 · 目标与行动</span><h1>想让哪件事<br>真正发生？</h1><p class="hin">写下一个愿望，选好第一步。<br>过程中遇到困难，我们再一起调整。</p><div class="ctas">${btn('创建我的目标','new','primary','plus')}${btn('先看求职示例','demo')}</div></section>
- <section class="panel gap">${item('接着以前的目标做','从向己、六模块、待办、未来军师或知行树选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
+ ${origPanel(goal())}<section class="panel gap">${item('接着以前的目标做','从向己、六模块、待办、未来军师或知行树选择','importGoals','flag')}${item('只解决眼前的问题','无须创建目标，可单独求解和验证','one','bulb','orange')}</section>`
 }
 function launchers(g){
  if(isClosed(g)||g.status==='paused')return btn('解决单个问题','one','min','help')

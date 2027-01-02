@@ -161,6 +161,15 @@ Future<WorkTask?> conditionsTask(WorkOrder order) async {
   );
 }
 
+/// Resolve a node selected in the native tree against this exact action.
+/// The returned identifiers and state come from the DAO, never the WebView.
+Future<WorkResult?> originalCondition(WorkOrder order, String nodeId) async {
+  if (order.module != 37 || order.linkId.isEmpty || nodeId.isEmpty) return null;
+  return (await _Conditions(order, true).read())
+      .where((node) => node.recordId == nodeId)
+      .firstOrNull;
+}
+
 class _Conditions {
   _Conditions(this.order, this.tree);
   final WorkOrder order;

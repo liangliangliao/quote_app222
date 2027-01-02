@@ -10,6 +10,7 @@ import '../services/notification_service.dart';
 import '../utils/simple_bus.dart';
 import 'capability_advice.dart';
 import 'field_links.dart';
+import 'originals/registry.dart';
 import 'ports/exchange.dart';
 import 'ports/registry.dart';
 import 'journey_store.dart';
@@ -26,7 +27,7 @@ class GoalActionPage extends StatefulWidget {
 class _GoalActionPageState extends State<GoalActionPage>
     with WidgetsBindingObserver {
   final store = JourneyStore(AppDatabase.instance);
-  final services = JourneyServices();
+  final services = JourneyServices(originalPages: originalEntries);
   WebViewController? controller;
   int revision = 0;
   bool workOpen = false;
@@ -190,6 +191,8 @@ class _GoalActionPageState extends State<GoalActionPage>
       request = m['request'] as String?;
       if (command == 'ready') {
         if (loaded) return;
+        await _send('originals', originalEntries);
+        if (!mounted || generation != epoch) return;
         await _send('bootstrap', saved);
         if (!mounted || generation != epoch) return;
         setState(() => loaded = true);
@@ -230,6 +233,7 @@ class _GoalActionPageState extends State<GoalActionPage>
           await updates;
           if (!mounted || generation != epoch) return;
           result = await services.writeSourceFeedback(m);
+        case 'original':
         case 'work':
         case 'workInbox':
           await updates;
@@ -240,7 +244,19 @@ class _GoalActionPageState extends State<GoalActionPage>
           } else if (!workOpen) {
             workOpen = true;
             try {
-              result = await openWork(context, exchange, m);
+              if (command == 'original') {
+                bool current() =>
+                    mounted &&
+                    generation == epoch &&
+                    widget.active &&
+                    (m['standalone'] == true ||
+                        _current(m['goal'] as String, m));
+                if (current()) {
+                  result = await openOriginal(context, exchange, m, current);
+                }
+              } else {
+                result = await openWork(context, exchange, m);
+              }
             } finally {
               workOpen = false;
             }
@@ -425,7 +441,7 @@ class _GoalActionPageState extends State<GoalActionPage>
       if (mounted && epoch == generation)
         await _send('reply', {
           'request': request,
-          'error': command == 'work' &&
+          'error': (command == 'work' || command == 'original') &&
                   e is StateError &&
                   e.message.length < 170 &&
                   RegExp('[一-龥]').hasMatch(e.message)

@@ -47,11 +47,13 @@ class BehaviorObservationNotificationOpenGuard {
 /// 2）页面内先显示观察层面下拉框；
 /// 3）选择层面后只显示该层对应字段表单。
 class BehaviorObservationNotificationFormPage extends StatefulWidget {
+  final String initialTitle;
   final String? initialPrimaryLayer;
   final String? initialTemplateKey;
 
   const BehaviorObservationNotificationFormPage({
     super.key,
+    this.initialTitle = '',
     this.initialPrimaryLayer,
     this.initialTemplateKey,
   });
@@ -91,9 +93,9 @@ class _BehaviorObservationNotificationFormPageState extends State<BehaviorObserv
           entryMode: 'notification_layer_selector',
           primaryLayer: layerInfo.name,
         ).copyWith(
-          title: '通知记录 · ${layerInfo.name.replaceAll('层面', '')}',
+          title: widget.initialTitle.isNotEmpty ? widget.initialTitle : '通知记录 · ${layerInfo.name.replaceAll('层面', '')}',
           category: categories.contains('其他') ? '其他' : categories.first,
-          tags: ['行为观察', '通知提醒', layerInfo.name],
+          tags: ['行为观察', widget.initialTitle.isNotEmpty ? '知行' : '通知提醒', layerInfo.name],
         );
         return _BehaviorRecordEditor(initial: initial, categories: categories);
       },

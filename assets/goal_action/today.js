@@ -101,7 +101,7 @@ function todayPage(g){
    (trial?btn('核对试验效果','handoff:46.7@'+trial.transfer.id,'min'):btn('记录效果','effect:'+x.id,'min'))+'</div>':''
  const secondary=(!g.sourceWarning&&!activeHelp(g)&&!g.hold&&!disposition(g)&&g.status==='active')?
    link('按我的条件调整','practice:51')+link('预测行动难点','forecast'):''
- return '<div class="personalDay"><div>'+todayHero(g)+tag+contextualNext(g)+remainingLine(g)+followPanel(g)+
+ return '<div class="personalDay"><div>'+todayHero(g)+tag+origPanel(g)+contextualNext(g)+remainingLine(g)+followPanel(g)+
    '<div id="guidePanel">'+guidePanel(g)+'</div>'+backupOption(g)+'</div><div>'+
    actionDesk(g)+
    '<div class="dayLinks">'+link(g.alerts?'提醒已开':'开启提醒','alerts','clock')+link('解决单个问题','one','help')+(db.use?link('选择知识参考','book','layers'):'')+secondary+'</div>'+

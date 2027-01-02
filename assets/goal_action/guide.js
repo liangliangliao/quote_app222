@@ -190,6 +190,7 @@ function aiCapabilitySection(mode,choices,jev){
    <p>${esc(r.problem)}</p><p>${esc(why)}</p>
    ${from?'<small>将带入上一步的结果 · '+esc(from.title)+'</small>':''}
    ${guideActionButton(mode,id,label,!predicted&&available(id))}
+   ${!initial&&!predicted&&available(id)?origByKey(id,from?.id,r,mode):''}
    ${i===0&&!predicted?detail:'<details class="more"><summary>查看差异和验证办法</summary>'+detail+'</details>'}
    </section>`
  }

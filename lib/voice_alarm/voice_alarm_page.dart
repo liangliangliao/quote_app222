@@ -18,7 +18,8 @@ import '../services/global_ai_settings.dart';
 import 'wakeup_history_page.dart';
 
 class VoiceAlarmPage extends StatefulWidget {
-  const VoiceAlarmPage({super.key});
+  const VoiceAlarmPage({super.key, this.openAdd = false, this.night = false});
+  final bool openAdd, night;
 
   @override
   State<VoiceAlarmPage> createState() => _VoiceAlarmPageState();
@@ -137,7 +138,9 @@ class _VoiceAlarmPageState extends State<VoiceAlarmPage> {
   @override
   void initState() {
     super.initState();
-    _loadMode('morning');
+    _loadMode(widget.night ? 'night' : 'morning').then((_) {
+      if (mounted && widget.openAdd) _showAddAlarmSheet();
+    });
     _loadScheduledAlarms();
     _loadWakeupConnection();
   }

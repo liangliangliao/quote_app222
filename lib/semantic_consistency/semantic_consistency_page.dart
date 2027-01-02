@@ -9,7 +9,9 @@ import 'semantic_consistency_service.dart';
 import 'semantic_consistency_settings_page.dart';
 
 class SemanticConsistencyPage extends StatefulWidget {
-  const SemanticConsistencyPage({super.key});
+  const SemanticConsistencyPage({super.key, this.initialA = '', this.initialB = ''});
+  final String initialA;
+  final String initialB;
 
   @override
   State<SemanticConsistencyPage> createState() => _SemanticConsistencyPageState();
@@ -29,6 +31,10 @@ class _SemanticConsistencyPageState extends State<SemanticConsistencyPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialA.isNotEmpty || widget.initialB.isNotEmpty) {
+      _textACtrl.text = widget.initialA;
+      _textBCtrl.text = widget.initialB;
+    }
     _load();
   }
 

@@ -29,6 +29,7 @@ class CognitiveConsistencyHomePage extends StatefulWidget {
     this.sourceType = '',
     this.sourceId = '',
     this.initialTabIndex = 0,
+    this.initialScene = '',
   });
 
   final String initialGoal;
@@ -37,6 +38,7 @@ class CognitiveConsistencyHomePage extends StatefulWidget {
   final String sourceType;
   final String sourceId;
   final int initialTabIndex;
+  final String initialScene;
 
   @override
   State<CognitiveConsistencyHomePage> createState() => _CognitiveConsistencyHomePageState();
@@ -392,6 +394,9 @@ class _CognitiveConsistencyHomePageState extends State<CognitiveConsistencyHomeP
     _goalCtrl.text = widget.initialGoal;
     _contextCtrl.text = widget.initialContext;
     _valuesCtrl.text = widget.initialValues;
+    if (widget.initialTabIndex == 9) {
+      _resolutionSituationCtrl.text = widget.initialContext;
+    }
     if (widget.initialTabIndex == 5 && widget.initialContext.trim().isNotEmpty) {
       _rewardCtrl.text = '我可能正在依赖的外部推动/压力：\n${widget.initialContext}';
     }
@@ -407,6 +412,9 @@ class _CognitiveConsistencyHomePageState extends State<CognitiveConsistencyHomeP
         _specialField2Ctrl.text = '见补充背景中的羞耻/真实自我事件与价值—行为距离';
         _specialField4Ctrl.text = '执行补充背景中的今日最小行动，并保存为一致行动证据';
       }
+    }
+    if (widget.initialTabIndex == 2 && _specialSceneLabels.containsKey(widget.initialScene)) {
+      _specialSceneKey = widget.initialScene;
     }
     _load();
   }

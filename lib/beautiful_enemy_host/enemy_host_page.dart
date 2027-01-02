@@ -18,7 +18,8 @@ import 'enemy_voice_out.dart';
 /// 宿主的 [AppDatabase.instance] 是异步的，路由表拿不到实例——所以这一层
 /// 负责等库，再把 [EnemyEntry] 建出来。
 class EnemyHostPage extends StatefulWidget {
-  const EnemyHostPage({super.key});
+  const EnemyHostPage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   static const Key loadingKey =
       ValueKey<String>('beautiful_enemy_host_loading');
@@ -59,6 +60,7 @@ class _EnemyHostPageState extends State<EnemyHostPage> {
           );
         }
         return EnemyEntry.build(
+          initialTab: widget.initialTab,
           db: db,
           // AI 只是增强：没配置或调用失败会自己落回本地事实播报。
           oracle: EnemyAiOracle(),

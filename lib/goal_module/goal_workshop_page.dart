@@ -9,7 +9,9 @@ import 'goal_workshop_actions.dart';
 class GoalWorkshopPage extends StatefulWidget {
   final String? entryNote;
 
-  const GoalWorkshopPage({super.key, this.entryNote});
+  const GoalWorkshopPage({super.key, this.entryNote, this.initialVision = '', this.initialStep = ''});
+  final String initialVision;
+  final String initialStep;
 
   @override
   State<GoalWorkshopPage> createState() => _GoalWorkshopPageState();
@@ -56,6 +58,15 @@ class _GoalWorkshopPageState extends State<GoalWorkshopPage> {
     _weeklyGoal.text = draft.weeklyGoal;
     _firstStep.text = draft.firstStep;
     _ifThen.text = draft.ifThenText;
+    // Leave a previously saved workshop draft untouched.
+    if (draft.vision.trim().isEmpty && draft.weeklyGoal.trim().isEmpty &&
+        draft.firstStep.trim().isEmpty && draft.identityStatement.trim().isEmpty &&
+        draft.whyText.trim().isEmpty && draft.realityProblem.trim().isEmpty &&
+        draft.competingGoal.trim().isEmpty && draft.externalExpectation.trim().isEmpty &&
+        draft.lifeline.trim().isEmpty && draft.ifThenText.trim().isEmpty) {
+      _vision.text = widget.initialVision;
+      _firstStep.text = widget.initialStep;
+    }
     _stretch = draft.stretchScore;
     if (mounted) setState(() => _loading = false);
   }

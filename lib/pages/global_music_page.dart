@@ -12,7 +12,8 @@ import 'settings_page.dart';
 enum _MusicMode { youtube, open }
 
 class GlobalMusicPage extends StatefulWidget {
-  const GlobalMusicPage({super.key});
+  const GlobalMusicPage({super.key, this.openMusic = false});
+  final bool openMusic;
 
   @override
   State<GlobalMusicPage> createState() => _GlobalMusicPageState();
@@ -25,7 +26,7 @@ class _GlobalMusicPageState extends State<GlobalMusicPage> with WidgetsBindingOb
   final TextEditingController _queryCtrl = TextEditingController();
   final FocusNode _queryFocus = FocusNode();
 
-  _MusicMode _mode = _MusicMode.youtube;
+  late _MusicMode _mode = widget.openMusic ? _MusicMode.open : _MusicMode.youtube;
 
   bool _loading = false;
   bool _checkingKey = true;

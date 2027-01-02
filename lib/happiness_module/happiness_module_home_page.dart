@@ -8,7 +8,8 @@ import 'happiness_models.dart';
 import 'happiness_seed.dart';
 
 class HappinessModuleHomePage extends StatefulWidget {
-  const HappinessModuleHomePage({super.key});
+  const HappinessModuleHomePage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<HappinessModuleHomePage> createState() => _HappinessModuleHomePageState();
@@ -18,7 +19,7 @@ class _HappinessModuleHomePageState extends State<HappinessModuleHomePage> {
   final HappinessDao _dao = HappinessDao();
   final HappinessAiService _ai = HappinessAiService();
 
-  int _idx = 0;
+  late int _idx = widget.initialTab.clamp(0, 3).toInt();
   List<HappinessAction> _actions = <HappinessAction>[];
   List<HappinessReviewEntry> _reviews = <HappinessReviewEntry>[];
   Set<String> _doneUnits = <String>{};

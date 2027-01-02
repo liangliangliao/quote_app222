@@ -14,7 +14,8 @@ import '../widgets/movie_card_item.dart';
 /// loaded lazily and support infinite scrolling. Users can favourite
 /// movies locally; favourites are indicated with a filled heart icon.
 class MovieRankingPage extends StatefulWidget {
-  const MovieRankingPage({super.key});
+  const MovieRankingPage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<MovieRankingPage> createState() => _MovieRankingPageState();
@@ -44,7 +45,7 @@ class _MovieRankingPageState extends State<MovieRankingPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: 6, vsync: this, initialIndex: widget.initialTab.clamp(0, 5));
     // Load TMDb token and favourites once for search.
     _initSearchDeps();
   }

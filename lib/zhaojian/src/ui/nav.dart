@@ -132,6 +132,11 @@ class ZNav {
     ZDest.analysis: (ZhaojianController c) => AnalysisPage(controller: c),
   };
 
+  static Widget? buildPage(ZDest d, ZhaojianController c, {String question = ''}) {
+    if (d == ZDest.decide) return DecidePage(controller: c, initialQuestion: question);
+    return _builders[d]?.call(c);
+  }
+
   static bool isReady(ZDest d) => _builders.containsKey(d);
 
   static List<ZDest> inGroup(String group) => ZDest.values

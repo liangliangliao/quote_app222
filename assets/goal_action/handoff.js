@@ -24,7 +24,7 @@ const workCurrent=ctx=>workReady(goal())&&fieldCurrent(ctx)
 const workEvents=g=>g.events.filter(e=>e.transfer&&!e.withdrawn&&e.rev===g.rev&&e.act===g.act.id&&e.actionName===g.act.name&&sameObject(g,e))
 const workGet=id=>workEvents(goal()).find(e=>e.transfer.id===Number(id))
 const workCmd=(id,source)=>'handoff:'+workPrimary(id)+(source?'@'+source:'')
-const workLabel=(id,source)=>btn(esc(workTitles[id]),workCmd(id,source),'soft min')
+const workLabel=(id,source)=>btn((originals.length?'快捷办理 · ':'')+esc(workTitles[id]),workCmd(id,source),'soft min')
 // Orchestrate existing capabilities around the actual state of one action.
 // A healthy ready action must not be diverted into unrelated self-help.
 // Use exact native operations rather than a module name where a real port exists.
@@ -229,7 +229,7 @@ function workSourcePublic(g,r){
   const p=events.find(e=>e.transfer.id===id),t=p?.transfer
   if(!p||seen.has(id)||p.stage!==g.steps[g.at]?.name||!workTitles[t.module]||
      typeof t.operation!=='string'||t.module!==Number(t.operation.split('.')[0])||
-     privateId(t.module)||p.chain?.some(privateId)||t.module===37&&t.operation!=='37.tree'||
+     t.data?.original||privateId(t.module)||p.chain?.some(privateId)||t.module===37&&t.operation!=='37.tree'||
      p.reference||p.v2Import)return false
   seen.add(id)
   id=t.source
@@ -278,7 +278,7 @@ function workDirectory(source){
  const recommended=entry?workReceiptOps(g,entry.transfer):workStage(g).ops
  const order=modules.map((_,i)=>i+1).filter(i=>workTitles[i])
  show(source?'把这份结果交给…':'按具体功能处理',contextBar(g)+
-   (entry?hint(esc(short(entry.transfer.text,160)),entry.transfer.title):'')+
+   (entry?hint(esc(short(entry.transfer.text,160)),entry.transfer.title):'')+origPanel(g,source||null)+
    (recommended.length?'<h3>当前业务所需</h3><div class="workChips">'+recommended.map(key=>workCapability(key,source)).join('')+'</div>':'')+
    '<input class="inp gap" type="search" id="workSearch" aria-label="搜索专项" placeholder="输入模块或操作，例如：问题树、核查、复盘">'+
    '<h3>按需选择已有模块</h3><div class="workList">'+order.map(id=>item(workTitles[id],workName(id),workCmd(id,source),'route','sea')).join('')+'</div>'+
@@ -398,18 +398,19 @@ function workView(id){
    ${r.data?.note?`<p>${esc(r.data.note)}</p>`:''}
    ${r.data?.status==='CONTRADICTED'?hint(esc(r.data.counter||'请重新选择下一步。'),'与预期不符，考虑改道','warn'):r.next&&!workFinished(r)?hint(esc(r.next),'可以这样继续'):''}
    ${r.recordId?`<details class="more"><summary>查看原记录编号</summary><small>${esc(r.recordId)}</small></details>`:''}</div>`
- const follow=workFollow(r),local=already?'':workLocalOptions(g,r)
+ const follow=r.operation?.endsWith('.original')?'':workFollow(r),local=already||r.data?.original?'':workLocalOptions(g,r)
  const action=workTrialResult(g,r)?btn('用本次观察起草行动结果','workOutcome:'+r.id,'primary gap'):
    already?hint('这份结果已采用，保留在本次行动的历程中。'):
    r.kind==='fact'?btn('核对后记为本次观察','workFact:'+r.id,'soft gap'):
    candidate?btn(proposed?'核对前提与核查动作':'核对并调整第一步','workEdit:'+r.id,'primary gap'):
    !local&&canPlanWork(g,r)?
     btn('带入下一次行动草稿','workNew:'+r.id,'soft gap'):''
- show(r.title,before+action+follow+local+guideReceiptSlot(g,r)+
+ const again=originalById.get(r.data?.original)
+ show(r.title,before+action+follow+local+origPanel(g,r.id)+guideReceiptSlot(g,r)+
    `<p class="muted gap">${proposed?'保存前提不会把它标为已满足。':'带回的内容已保留，行动结果由你确认。'}</p>
    <div class="line wrap gap"><h3>带着结果继续</h3>${link('交给其他专项','workMenu:'+r.id)}</div>
    <div class="workChips">${others.map(key=>workCapability(key,r.id)).join('')}</div>
-   <div class="ctas">${link('再打开这一项','handoff:'+r.operation+(r.source?'@'+r.source:''))}
+   <div class="ctas">${again?link('再打开原功能',origCmd(again,r.id)):r.data?.original?'':link('再打开这一项','handoff:'+r.operation+(r.source?'@'+r.source:''))}
    ${link('回传记录','workHistory')}${unmet(g)?link('核查原前提','preflight'):''}${link('回到原行动','tab:today')}</div>`)
  if(typeof guideTick==='function')guideTick(g)
 }

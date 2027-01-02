@@ -16,7 +16,8 @@ import 'zhaojian_jev_oracle.dart';
 /// 模块不自己开库，而宿主的 [AppDatabase.instance] 是异步的，路由表拿不到
 /// 实例——所以这一层负责等库，再把 [ZhaojianEntry] 建出来。
 class ZhaojianHostPage extends StatefulWidget {
-  const ZhaojianHostPage({super.key});
+  const ZhaojianHostPage({super.key, this.destination = '', this.question = ''});
+  final String destination, question;
 
   static const Key loadingKey = ValueKey<String>('zhaojian_host_loading');
 
@@ -58,7 +59,9 @@ class _ZhaojianHostPageState extends State<ZhaojianHostPage> {
             body: SizedBox.shrink(),
           );
         }
-        return ZhaojianEntry.build(
+        return ZhaojianEntry(
+          destination: widget.destination,
+          question: widget.question,
           db: db,
           // AI 与 JEV 都只是增强：没配置或调用失败会自己落回内置动机库与规则推荐。
           oracle: ZhaojianHostOracle(

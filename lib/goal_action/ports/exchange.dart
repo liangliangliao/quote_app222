@@ -68,34 +68,39 @@ class Exchange {
     });
   }
 
-  Future<WorkOrder> prepare(Document query, {BuildContext? context}) async {
+  Future<WorkOrder> prepare(Document query,
+      {BuildContext? context,
+      bool original = false,
+      void Function(String)? collectExcerpt}) async {
     final module = query['module'] as int;
-    final operation = query['operation'] as String? ??
-        (module == 37
-            ? '37.tree'
-            : module == 49
-                ? '49.2'
-                : '$module.work');
+    final operation = original
+        ? '$module.original'
+        : query['operation'] as String? ??
+            (module == 37
+                ? '37.tree'
+                : module == 49
+                    ? '49.2'
+                    : '$module.work');
     if (!operation.startsWith('$module.') ||
-        !RegExp(r'^\d+\.(work|tree|\d+)$').hasMatch(operation))
+        !original && !RegExp(r'^\d+\.(work|tree|\d+)$').hasMatch(operation))
       throw ArgumentError('Unknown operation');
     if (module < 1 || module > 63) throw ArgumentError('Invalid module');
     await _ensure();
     return db.transaction((tx) async {
       final session = await _read(tx, query);
       final g = session.goal, a = session.action;
-      final shared = const {42, 52, 53, 58, 60}.contains(module);
+      final shared = !original && const {42, 52, 53, 58, 60}.contains(module);
       final investigation = const {'49.2', '49.7', '49.8'}.contains(operation);
       final previous = await tx.query(table,
           where: investigation
               ? "scope=? AND module=? AND operation IN ('49.2','49.7','49.8')"
               : shared
-                  ? 'scope=? AND module=?'
+                  ? 'scope=? AND module=? AND operation<>?'
                   : 'scope=? AND module=? AND operation=?',
           whereArgs: [
             session.scope,
             module,
-            if (!shared && !investigation) operation
+            if (shared) '$module.original' else if (!investigation) operation
           ],
           orderBy: 'seq DESC',
           // One action can have several attempts. A user may revisit an
@@ -147,10 +152,10 @@ class Exchange {
       final observation = checkingTrial
           ? (linkedOutcome ? _text(fact?['observed']) : '')
           : source?.kind == 'fact'
-          ? (observed.isEmpty ? source!.text : observed)
-          : (sourceModule == 46 && module == 42)
-              ? observed
-              : _text(fact?['observed']);
+              ? (observed.isEmpty ? source!.text : observed)
+              : (sourceModule == 46 && module == 42)
+                  ? observed
+                  : _text(fact?['observed']);
       final attempt = source?.kind == 'fact'
           ? _key([session.scope, 'receipt', sourceSeq])
           : sourceModule == 46 && module == 42
@@ -179,6 +184,7 @@ class Exchange {
       final at = g['at'];
       return WorkOrder(
         context: context, db: db, module: module, linkId: session.link(module),
+        collectExcerpt: original ? collectExcerpt : null,
         operation: operation,
         binding: {
           'goal': g['id'],

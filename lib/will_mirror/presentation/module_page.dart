@@ -52,7 +52,11 @@ class WillMirrorDiscoverEntry extends StatelessWidget {
 }
 
 class WillMirrorModulePage extends StatefulWidget {
-  const WillMirrorModulePage({super.key, this.controller, this.initialLink});
+  const WillMirrorModulePage({super.key, this.controller, this.initialLink,
+      this.initialInput = '', this.retrospective = false, this.initialTab = 0});
+  final String initialInput;
+  final bool retrospective;
+  final int initialTab;
   final MirrorController? controller;
   final MirrorLink? initialLink;
   @override
@@ -186,13 +190,20 @@ class _WillMirrorModulePageState extends State<WillMirrorModulePage> {
                     key: _navigator,
                     onGenerateRoute: (_) => MaterialPageRoute<void>(
                         builder: (_) => _MirrorShell(
+                            initialInput: widget.initialInput,
+                            retrospective: widget.retrospective,
+                            initialTab: widget.initialTab,
                             controller: controller,
                             onExit: () => Navigator.of(context).pop()))))));
   }
 }
 
 class _MirrorShell extends StatefulWidget {
-  const _MirrorShell({required this.controller, required this.onExit});
+  const _MirrorShell({required this.controller, required this.onExit,
+      required this.initialInput, required this.retrospective, required this.initialTab});
+  final String initialInput;
+  final bool retrospective;
+  final int initialTab;
   final MirrorController controller;
   final VoidCallback onExit;
   @override
@@ -200,7 +211,7 @@ class _MirrorShell extends StatefulWidget {
 }
 
 class _MirrorShellState extends State<_MirrorShell> {
-  int _tab = 0;
+  late int _tab = widget.initialTab.clamp(0, 2);
   @override
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(
@@ -221,7 +232,7 @@ class _MirrorShellState extends State<_MirrorShell> {
                   onPressed: () => _allCases(context))
           ]),
       body: IndexedStack(index: _tab, children: [
-        _CasesHome(controller: widget.controller),
+        _CasesHome(controller: widget.controller, initialInput: widget.initialInput, retrospective: widget.retrospective),
         MirrorMePage(controller: widget.controller),
         MirrorSettingsPage(controller: widget.controller)
       ]),
@@ -259,16 +270,19 @@ class _MirrorShellState extends State<_MirrorShell> {
 }
 
 class _CasesHome extends StatefulWidget {
-  const _CasesHome({required this.controller});
+  const _CasesHome({required this.controller, required this.initialInput, required this.retrospective});
+  final String initialInput;
+  final bool retrospective;
   final MirrorController controller;
   @override
   State<_CasesHome> createState() => _CasesHomeState();
 }
 
 class _CasesHomeState extends State<_CasesHome> {
-  final _input = TextEditingController();
+  late final _input = TextEditingController(text: widget.initialInput);
   final _speech = SpeechToText();
-  bool _past = false, _creating = false, _listening = false;
+  late bool _past = widget.retrospective;
+  bool _creating = false, _listening = false;
   @override
   void dispose() {
     _input.dispose();

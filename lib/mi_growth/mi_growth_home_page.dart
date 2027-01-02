@@ -8,9 +8,10 @@ import '../pages/ai_prompt_settings_page.dart';
 import 'mi_growth_prompt_config.dart';
 
 class MiGrowthHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String initialScene;
-  const MiGrowthHomePage({super.key, this.initialInput = '', this.initialScene = 'daily_growth'});
+  const MiGrowthHomePage({super.key, this.initialTab = 0, this.initialInput = '', this.initialScene = 'daily_growth'});
 
   @override
   State<MiGrowthHomePage> createState() => _MiGrowthHomePageState();
@@ -251,6 +252,7 @@ class _MiGrowthHomePageState extends State<MiGrowthHomePage> {
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 8,
+      initialIndex: widget.initialTab.clamp(0, 7),
       child: Scaffold(
         appBar: AppBar(
           title: const Text('向内生长 · MI 成长向导'),

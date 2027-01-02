@@ -12,8 +12,9 @@ import 'adaptation_compass_prompt_config.dart';
 
 class AdaptationCompassHomePage extends StatefulWidget {
   final String initialScene;
+  final int initialTab;
   final String initialInput;
-  const AdaptationCompassHomePage({super.key, this.initialScene = 'daily_stress', this.initialInput = ''});
+  const AdaptationCompassHomePage({super.key, this.initialScene = 'daily_stress', this.initialTab = 0, this.initialInput = ''});
 
   @override
   State<AdaptationCompassHomePage> createState() => _AdaptationCompassHomePageState();
@@ -81,7 +82,7 @@ class _AdaptationCompassHomePageState extends State<AdaptationCompassHomePage> w
     super.initState();
     _scene = widget.initialScene;
     _inputCtrl.text = widget.initialInput;
-    _tabs = TabController(length: 9, vsync: this);
+    _tabs = TabController(length: 9, vsync: this, initialIndex: widget.initialTab.clamp(0, 8));
     _load();
   }
 

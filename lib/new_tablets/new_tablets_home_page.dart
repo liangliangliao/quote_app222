@@ -7,7 +7,12 @@ import 'new_tablets_dao.dart';
 import 'new_tablets_prompt_config.dart';
 
 class NewTabletsHomePage extends StatefulWidget {
-  const NewTabletsHomePage({super.key});
+  const NewTabletsHomePage({super.key,
+    this.initialTab = 0,
+    this.initialInput = '',
+  });
+  final int initialTab;
+  final String initialInput;
 
   @override
   State<NewTabletsHomePage> createState() => _NewTabletsHomePageState();
@@ -50,6 +55,15 @@ class _NewTabletsHomePageState extends State<NewTabletsHomePage> {
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab.clamp(0, 9);
+    if (widget.initialInput.isNotEmpty) {
+      _input.text = widget.initialInput;
+      if (widget.initialTab == 7) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _addCreativeOutput();
+        });
+      }
+    }
     _loadState();
   }
 

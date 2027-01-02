@@ -9,7 +9,8 @@ import 'stress_models.dart';
 import 'stress_seed.dart';
 
 class StressModuleHomePage extends StatefulWidget {
-  const StressModuleHomePage({super.key});
+  const StressModuleHomePage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<StressModuleHomePage> createState() => _StressModuleHomePageState();
@@ -19,7 +20,7 @@ class _StressModuleHomePageState extends State<StressModuleHomePage> {
   final StressDao _dao = StressDao();
   final StressAiService _ai = StressAiService();
 
-  int _idx = 0;
+  late int _idx = widget.initialTab.clamp(0, 4).toInt();
   bool _loading = true;
   List<StressAction> _actions = <StressAction>[];
   List<StressReviewEntry> _reviews = <StressReviewEntry>[];

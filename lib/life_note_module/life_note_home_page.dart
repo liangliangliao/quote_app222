@@ -9,7 +9,8 @@ List<String> get lifeNoteEmotionOptions => _LifeNoteHomePageState._emotionOption
 List<String> get lifeNoteSceneOptions => _LifeNoteHomePageState._sceneOptions;
 
 class LifeNoteHomePage extends StatefulWidget {
-  const LifeNoteHomePage({super.key});
+  const LifeNoteHomePage({super.key, this.initialExperience = ''});
+  final String initialExperience;
 
   @override
   State<LifeNoteHomePage> createState() => _LifeNoteHomePageState();
@@ -39,6 +40,7 @@ class _LifeNoteHomePageState extends State<LifeNoteHomePage> {
   @override
   void initState() {
     super.initState();
+    _inputCtrl.text = widget.initialExperience;
     _loadAiState();
   }
 

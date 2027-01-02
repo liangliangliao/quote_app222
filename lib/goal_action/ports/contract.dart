@@ -12,6 +12,7 @@ class WorkOrder {
     this.context,
     this.linkId = '',
     this.sourceId = '',
+    this.collectExcerpt,
     this.sourceText = '',
     this.binding = const {},
     this.sourceData = const {},
@@ -35,6 +36,8 @@ class WorkOrder {
   });
   final Database db;
   final BuildContext? context;
+  // Only native launches can collect a deliberate text selection for preview.
+  final void Function(String)? collectExcerpt;
   final int module, sourceModule;
   final int? sourceSeq;
   // Native receipt scope and review subject; these never come from form data.

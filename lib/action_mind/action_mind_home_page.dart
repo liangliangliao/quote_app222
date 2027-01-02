@@ -7,11 +7,13 @@ import 'action_mind_models.dart';
 import '../pages/ai_prompt_settings_page.dart';
 
 class ActionMindHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String initialScene;
 
   const ActionMindHomePage({
     super.key,
+    this.initialTab = 0,
     this.initialInput = '',
     this.initialScene = 'wish_start',
   });
@@ -82,7 +84,7 @@ class _ActionMindHomePageState extends State<ActionMindHomePage> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 8, vsync: this);
+    _tabController = TabController(length: 8, vsync: this, initialIndex: widget.initialTab.clamp(0, 7));
     _scene = _sceneLabels.containsKey(widget.initialScene) ? widget.initialScene : 'wish_start';
     _inputCtrl.text = widget.initialInput.trim().isEmpty ? _quickInputs.first : widget.initialInput.trim();
     _dailyGoalCtrl.text = '推进一个真正重要的目标';

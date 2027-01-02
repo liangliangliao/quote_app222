@@ -9,7 +9,14 @@ import 'boundary_action_coach_prompt_config.dart';
 enum BacScene { family, friend, intimacy, parenting, work, selfBoundary, valueBeliefs, resistance }
 
 class BoundaryActionCoachHomePage extends StatefulWidget {
-  const BoundaryActionCoachHomePage({super.key});
+  const BoundaryActionCoachHomePage({super.key,
+    this.initialTab = 0,
+    this.initialGoal = '',
+    this.initialInput = '',
+  });
+  final int initialTab;
+  final String initialGoal;
+  final String initialInput;
 
   @override
   State<BoundaryActionCoachHomePage> createState() => _BoundaryActionCoachHomePageState();
@@ -41,6 +48,14 @@ class _BoundaryActionCoachHomePageState extends State<BoundaryActionCoachHomePag
   @override
   void initState() {
     super.initState();
+    if (widget.initialInput.isNotEmpty) {
+      _eventCtrl.text = widget.initialInput;
+      _desireCtrl.text = widget.initialGoal;
+      _personCtrl.clear();
+      _feelingCtrl.clear();
+      _requestCtrl.clear();
+      _agreedCtrl.clear();
+    }
     _result = BoundaryActionCoachEngine.analyze(
       scene: _scene,
       event: _eventCtrl.text,
@@ -125,10 +140,17 @@ class _BoundaryActionCoachHomePageState extends State<BoundaryActionCoachHomePag
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 6,
+      initialIndex: widget.initialTab.clamp(0, 5),
       child: Scaffold(
         appBar: AppBar(
           title: const Text('边界行动教练 · Boundary Action Coach'),
           actions: [
+            if (widget.initialInput.isNotEmpty)
+              IconButton(
+                onPressed: () => Navigator.pop(context, _result.boundary),
+                icon: const Icon(Icons.reply),
+                tooltip: '带回这条边界建议',
+              ),
             IconButton(
               onPressed: () => _openPromptSettings(),
               icon: const Icon(Icons.tune_outlined),

@@ -1,0 +1,20 @@
+.origPanel,.origBlock,.origGroup{border:1px solid #cedfdc;background:#fff;padding:16px;border-radius:18px;margin-block:14px;color:#162e39;overflow-wrap:anywhere}
+.origPanel h3,.origBlock h3{font-size:1.03rem;margin:0}
+.origPanel p,.origGroup p,.origBrowse p{font-size:.87rem;margin:6px 0;color:#50657a;line-height:1.6}
+.origPanel .text,.origBlock .text,.origHeader>span:last-child{color:#12665e;font-size:.89rem}
+.origFind,.origCard,.origHeader{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:transparent;color:inherit;padding:0;min-height:44px;text-align:left;line-height:1.48}
+.origFind{margin-top:12px;justify-content:flex-start;background:#eef6f4;border:1px solid #d6e6e3;border-radius:12px;color:#11574d;padding:10px 12px;font-weight:550;font-size:.9rem}
+.origCard{border-top:1px solid #e6eeec;margin-top:10px;padding-top:11px}
+.origCard>span,.origHeader>span:first-child{min-width:0;display:grid;gap:3px;font-size:.98rem;overflow-wrap:anywhere}
+.origCard>span>small,.origHeader small{font-size:.78rem;color:#546b7b}
+.origCard>span>span{font-size:.84rem;color:#465e74}
+.origCard>small,.origHeader>span:last-child{flex:none;display:flex;align-items:center;color:#0a655c;gap:2px;font-weight:550;font-size:.8rem}
+.origCard>small svg,.origHeader>span:last-child svg{transform:rotate(-90deg)}
+.origCard:active,.origHeader:active,.origFind:active{background:#e1f3ee}
+.origSticky{position:sticky;top:0;z-index:1;padding:8px 0 10px;background:white}
+#originalSearch{width:100%;color:inherit;background:#f5f9fb;border:1px solid #ccdce2;border-radius:12px;min-height:46px;font-size:1rem;padding:10px}
+.origShort{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.origShort button{white-space:normal;max-width:100%;line-height:1.45;min-height:40px;height:auto;padding:8px 11px;text-align:left}
+.origBrowse .origShort .btn{background:#eff6f5;color:#0c5d53;border-color:#dcebe7}
+.origGroup{border-radius:14px;padding:12px;margin-block:10px}
+@media(max-width:370px){.origPanel,.origBlock,.origGroup{padding:12px}.origShort{gap:5px}.origShort button{padding-inline:8px}.origCard>small,.origHeader>span:last-child{max-width:6em}}

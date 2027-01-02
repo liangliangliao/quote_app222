@@ -9,7 +9,10 @@ import 'self_evidence_ai_service.dart';
 import 'self_evidence_prompt_config.dart';
 
 class SelfEvidenceHomePage extends StatefulWidget {
-  const SelfEvidenceHomePage({super.key});
+  const SelfEvidenceHomePage({super.key, this.initialTab = 0, this.initialEvent = '', this.initialAction = ''});
+  final int initialTab;
+  final String initialEvent;
+  final String initialAction;
 
   @override
   State<SelfEvidenceHomePage> createState() => _SelfEvidenceHomePageState();
@@ -61,7 +64,13 @@ class _SelfEvidenceHomePageState extends State<SelfEvidenceHomePage> with Ticker
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 7, vsync: this);
+    if (widget.initialEvent.isNotEmpty) _eventCtrl.text = widget.initialEvent;
+    if (widget.initialAction.isNotEmpty) {
+      _actionCtrl.text = widget.initialAction;
+      _labelCtrl.clear();
+      _eventCtrl.text = widget.initialEvent;
+    }
+    _tab = TabController(length: 7, initialIndex: widget.initialTab.clamp(0, 6).toInt(), vsync: this);
     _coach = _buildCoachOutput();
     _load();
   }

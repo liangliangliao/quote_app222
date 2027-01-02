@@ -48,9 +48,7 @@ import '../../self_os/self_os_repository.dart';
 import '../../services/background_music_player.dart';
 import '../../services/nasa_api_service.dart';
 import '../../services/open_music_service.dart';
-import '../../xiangji_goal_mentor/xiangji_engine.dart';
-import '../../xiangji_goal_mentor/xiangji_knowledge_repository.dart';
-import '../../xiangji_goal_mentor/xiangji_models.dart';
+import '../../xiangji_goal_mentor/xiangji_step_choices_page.dart';
 import '../../zhaojian/src/data/models.dart';
 import '../../zhaojian/src/data/zhaojian_dao.dart';
 import '../../zhaojian/src/data/zhaojian_schema.dart';
@@ -635,16 +633,8 @@ WorkTask _mentor(WorkOrder o) => WorkTask(
             }),
       ],
       submit: (v) async {
-        final engine = XiangjiGoalMentorEngine();
-        final catalog = await XiangjiKnowledgeRepository().load();
-        final draft = engine.buildDraft(v['task']!, catalog);
-        final step = switch (v['mode']) {
-          'alternative' => engine.alternativeStep(
-              XiangjiGoal.fromJoinedRow({'original_text': v['task']}),
-              draft.step),
-          'shrink' => engine.shrinkStep(draft.step),
-          _ => draft.step,
-        };
+        final steps = await mentorStepChoices(v['task']!);
+        final step = steps[v['mode']] ?? steps['first']!;
         return WorkResult(
             kind: 'first',
             text:

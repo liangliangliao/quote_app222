@@ -13,11 +13,13 @@ import 'realistic_positivity_os_workbench_page.dart';
 import '../pages/ai_prompt_settings_page.dart';
 
 class RealisticPositivityOsHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String initialSceneType;
 
   const RealisticPositivityOsHomePage({
     super.key,
+    this.initialTab = 0,
     this.initialInput = '',
     this.initialSceneType = 'reality_lens',
   });
@@ -81,7 +83,7 @@ class _RealisticPositivityOsHomePageState extends State<RealisticPositivityOsHom
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 11, vsync: this);
+    _tab = TabController(length: 11, vsync: this, initialIndex: widget.initialTab.clamp(0, 10));
     _sceneType = _sceneLabels.containsKey(widget.initialSceneType) ? widget.initialSceneType : 'reality_lens';
     _inputCtrl.text = widget.initialInput.trim().isEmpty ? _quickInputs.first : widget.initialInput.trim();
     _load();

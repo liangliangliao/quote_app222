@@ -58,9 +58,9 @@ function draw(){
   return
  }
  let g=goal(),dt=new Date(),dy=(dt.getMonth()+1)+'月'+dt.getDate()+'日　星期'+'日一二三四五六'[dt.getDay()]
- $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
- app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?(isPersonalDay(g)?todayPage(g):home(g)+launchers(g)+extraSupport(g)):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
- $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="index">${icon('layers',16)}原有 63 个入口的去向</button>`
+ $('#bar').innerHTML=`<div class="top-inner"><button class="brand" data-go="tab:today"><img src="mark.svg" alt="">知行</button><nav class="links">${tabs.map(([k,t,n])=>`<button class="${k===tab?'on':''}" data-go="tab:${k}" ${k===tab?'aria-current="page"':''}>${icon(n,20)}${k==='tools'&&originals.length?'功能地图':t}</button>`).join('')}</nav><div class="row ad"><button class="feedback" data-go="feedback">${icon('msg',18)}使用反馈</button><button class="avatar" data-go="settings" title="知行设置" aria-label="知行设置"></button></div></div>`
+ app.innerHTML=`<div class="line topTitle"><div class="row"><h1>${tabs.find(t=>t[0]===tab)[1]}</h1>${tab==='today'?`<span class="date">${dy}</span>`:''}</div>${['today','goals'].includes(tab)?btn('新建目标','new',tab==='today'?'':'primary','plus'):switcher(g)}</div>`+(tab==='today'?(isPersonalDay(g)?todayPage(g):origPanel(g)+home(g)+launchers(g)+extraSupport(g)):tab==='goals'?btn('从原有目标带入','importGoals','soft')+myGoals():tab==='log'?historyPage(g):tools(g))
+ $('#bottom').innerHTML=`<span class="label">${icon('shield',16)}<button id="persistence" class="text" data-go="persist">本机记录</button></span><button data-go="${originals.length?'origAll':'index'}">${icon('layers',16)}${originals.length?'查找原模块功能':'原有 63 个入口的去向'}</button>`
  if(typeof workRestore==='function'&&tab==='today')workRestore(g)
  persistence();if(tab==='tools'&&subtab==='index')filterList();if(tab==='today')guideTick(g)
 }
@@ -100,7 +100,7 @@ const utility=[
  ['休息与恢复','先照顾此刻的状态','restore','leaf','sea'],['沟通练习','核实信息或表达自己的边界','talk','msg',''],['失败与复盘','回看事实，试着改变一件事','review','sprout','sea'],
  ['自我证据','区分观察、推测和未知','evidence','shield',''],['个人注解','留下一段自己选择的经历','journal','note','orange'],['借助 AI 思考','调用已配置的模型，比较不同方案','ask','star','purple']]
 function tools(g){
- return `<div class="tools"><div class="tiles">${[['map','主线与分支'],['index','63 个入口'],['kb','知识参考'],['all','更多练习']].map(([k,n])=>chip(n,'list:'+k,subtab===k)).join('')}</div><div class="gap"></div>`+
+ return (originals.length?origPanel(g):'')+`<div class="tools"><div class="tiles">${[['map','主线与分支'],['index','63 个入口'],['kb','知识参考'],['all','更多练习']].map(([k,n])=>chip(n,'list:'+k,subtab===k)).join('')}</div><div class="gap"></div>`+
  (subtab==='map'?mapPage(g):subtab==='all'?`<div class="grid">${utility.map(t=>item(...t,'tile',' ')).join('')}</div><p class="muted gap">所有工具都关联当前目标。选择哪些方法、是否改变计划，由你决定。</p>`:
  subtab==='kb'?`<section class="panel"><div class="line wrap"><h2>可选的知识参考</h2>${btn(db.use?'关闭参考':'开启参考','toggle','min')}</div><p class="muted slim">以下为方法转述，不是原文。只在你主动选择时带入目标。</p></section><div class="grid gap">${db.use?methods.map((m,i)=>item(m[0],m[1]+' · '+m[2],'method:'+i,'log','orange','tile')).join(''):hint('知识参考已关闭。你仍然可以手动创建目标、记录行动和复盘。')}</div>`:
  `<section class="panel"><h2>原来的功能现在用在哪里？</h2><p class="muted slim">每个入口列出适用条件。选择一项具体操作，查看对当前行动的影响。原生读写需本人选择。点选专项时会带入当前行动，确认后可以把结果交给下一项。</p>
@@ -218,12 +218,12 @@ function detail(){
  <div class="line gap"><h3>${esc(g.route)}</h3>${link('换条路线','plan')}</div>${progress(g)}${road(g)}
  <div class="sep"></div><h3>${g.status==='next'||isClosed(g)?'上次行动':'当前行动'}</h3><p class="slim">${esc(g.act.name)}</p><p class="muted">${esc(readable(g.act.date))} ${esc(g.act.time)} · 预计 ${g.act.mins} 分钟</p>
  ${g.act.proof?`<p class="muted slim">完成依据 · ${esc(g.act.proof)}</p>`:''}
- <div class="ctas">${isClosed(g)?btn('重新打开','resume','primary'):btn('调整计划','changePlan','soft')+btn('核对目标','complete','primary')}${!isClosed(g)?link('核验方式与对象','flow:settings'):''}${link('管理目标','manage:'+g.id)}</div>`)
+ ${origPanel(g)}<div class="ctas">${isClosed(g)?btn('重新打开','resume','primary'):btn('调整计划','changePlan','soft')+btn('核对目标','complete','primary')}${!isClosed(g)?link('核验方式与对象','flow:settings'):''}${link('管理目标','manage:'+g.id)}</div>`)
 }
 function stage(i){
  let g=goal(),s=g.steps[i],example=suggestions.get(s.name)
  show('阶段详情',`${small(s.done?'已完成':g.at===i?'当前阶段':'待进行')}<h2 class="gap">${esc(s.name)}</h2>${stageIntent(s)}<p class="muted slim">阶段完成需要本人确认。即使全部勾选，目标也要另行核对。</p>${example&&!s.done?'<div class="gap">'+hint(esc(example[1])+'<br>完成依据 · '+esc(example[2]),'可选行动 · '+example[0])+'</div>':''}${g.events.filter(e=>e.stage===s.name).slice(0,2).map(e=>`<div class="hint gap">${esc(e.kind)} · ${esc(e.what)}</div>`).join('')}
- <div class="ctas">${!isClosed(g)?btn(s.done?'重新打开阶段':'确认阶段完成','mark:'+i,'primary')+(!s.done?btn('为此安排动作','forstage:'+i):''):''}${link('查看计划','detail')}</div>`)
+ ${g.at===i?origPanel(g):''}<div class="ctas">${!isClosed(g)?btn(s.done?'重新打开阶段':'确认阶段完成','mark:'+i,'primary')+(!s.done?btn('为此安排动作','forstage:'+i):''):''}${link('查看计划','detail')}</div>`)
 }
 function mark(i){
  let g=goal(),s=g.steps[i];if(!s.done&&g.at===i)keepFollow(g);s.done=!s.done;log(s.done?'已完成阶段':'重新打开阶段',s.name,'本人确认',{stage:s.name})
@@ -364,7 +364,7 @@ function saveResult(){
  const done=counts(g)===g.steps.length
  show('结果已记入目标',`${hint(esc(note||a.name),what)}
  <p class="muted gap">${k===2?'保留之前的进展。下次回看时间为 '+esc(vTemp(g.act))+'。可在今日行动开启提醒。':k>=3?'一次结果只说明这次的情况。可以先休息，或看看哪里能调整。':done?'阶段已完成，请核对最初的达成标准。':'行动完成和目标达成分别确认。你可以继续、换路，或先停一下。'}</p>
- <div class="gap"></div>${outcomeNext(g)}${workTrialOffer(g)}${resultGuideSlot(g,e)}
+ <div class="gap"></div>${outcomeNext(g)}${origPanel(g)}${workTrialOffer(g)}${resultGuideSlot(g,e)}
  ${addResultLinks(g,e)}${talControls(g,e)}${offerExperience(e)}
  ${k===3?item('先照顾状态','先恢复，稍后决定是否复盘','guide:rest','heart','sea','tile'):k===4?item('条件有变化','错过时段、精力不足、重新考虑意愿','timing','clock','sea','tile'):item('复盘这一次','选择一项改变，看看下次有没有用','review:'+e.id,'sprout','sea','tile')}
  ${k===4&&!wait?item('重新安排这一步','保留动作，调整时间','retry','today','','tile'):k===3&&!wait?item('处理具体困难','查看相关条件和解决办法','block','today','','tile'):''}
@@ -494,6 +494,7 @@ document.addEventListener('change',e=>{if(e.target.id==='conditionState'){
 }})
 function route(str){
  let [cmd,k]=str.split(':'),g=goal(),a=g.act
+ if(originalDispatch(cmd,k))return
  if(typeof networkDispatch==='function'&&networkDispatch(cmd,k))return
  if(cmd==='planBackup')return openFallback(g)
  if(todayDispatch(cmd,k))return

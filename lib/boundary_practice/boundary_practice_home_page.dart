@@ -17,7 +17,14 @@ const boundaryPracticeResponses = <String, String>{
     };
 
 class BoundaryPracticeHomePage extends StatefulWidget {
-  const BoundaryPracticeHomePage({super.key});
+  const BoundaryPracticeHomePage({super.key,
+    this.initialSection = '',
+    this.initialInput = '',
+    this.initialAction = '',
+  });
+  final String initialSection;
+  final String initialInput;
+  final String initialAction;
 
   @override
   State<BoundaryPracticeHomePage> createState() => _BoundaryPracticeHomePageState();
@@ -197,6 +204,12 @@ class _BoundaryPracticeHomePageState extends State<BoundaryPracticeHomePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialInput.isNotEmpty) {
+      _situationController.text = widget.initialInput;
+      _actionTargetController.text = widget.initialAction;
+      _guiltFactController.text = widget.initialInput;
+      _guiltStoryController.clear();
+    }
     _generate();
   }
 
@@ -272,6 +285,8 @@ class _BoundaryPracticeHomePageState extends State<BoundaryPracticeHomePage> {
       situation: _situationController.text.trim(),
       actionTarget: _actionTargetController.text.trim(),
     );
+    // The local exercise is usable even while prompt preferences are loading.
+    _output ??= output;
     final prompt = await _promptConfig.buildPrompt(
       scene: _BoundaryCoach.sceneKey(_scene),
       userInput: _situationController.text.trim(),
@@ -354,12 +369,20 @@ class _BoundaryPracticeHomePageState extends State<BoundaryPracticeHomePage> {
       backgroundColor: const Color(0xFFF7F4EE),
       appBar: AppBar(
         title: const Text('边界练习场 · Boundary Practice'),
+        actions: [
+          if (widget.initialSection.isNotEmpty && output != null)
+            IconButton(
+              onPressed: () => Navigator.pop(context, output.recommendedLine),
+              icon: const Icon(Icons.reply),
+              tooltip: '带回边界话术',
+            ),
+        ],
         backgroundColor: const Color(0xFFF7F4EE),
         surfaceTintColor: Colors.transparent,
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-        children: [
+        children: _prioritize([
           _heroCard(),
           const SizedBox(height: 12),
           _todayPracticeCard(),
@@ -505,9 +528,18 @@ class _BoundaryPracticeHomePageState extends State<BoundaryPracticeHomePage> {
             _PromptBlock(title: '场景层', text: '家庭、亲密关系、友谊、工作、技术、自我、内疚管理、关系评估八类场景分别约束分析重点。'),
             _PromptBlock(title: '输出格式层', text: '固定输出：问题概括、边界议题、责任归位、话术、反应预案、行动跟进、内疚管理、今日最小行动、复盘与安全提醒。'),
           ]),
-        ],
+        ]),
       ),
     );
+  }
+
+  // Present the requested exercise first without building a second copy
+  // of its input controllers. Keep the other exercises available below.
+  List<Widget> _prioritize(List<Widget> sections) {
+    if (widget.initialSection.isEmpty) return sections;
+    final index = sections.indexWhere((w) => w.key == ValueKey(widget.initialSection));
+    if (index > 0) sections.insert(0, sections.removeAt(index));
+    return sections;
   }
 
   Widget _heroCard() => Container(
@@ -715,6 +747,7 @@ class _BoundaryPracticeHomePageState extends State<BoundaryPracticeHomePage> {
       );
 
   Widget _sectionCard({required String title, required IconData icon, required List<Widget> children}) => Card(
+        key: ValueKey(title),
         elevation: 0,
         color: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: const BorderSide(color: Color(0xFFE7DDCC))),

@@ -9,7 +9,9 @@ import 'self_worth_ai_engine.dart';
 import 'self_worth_ai_prompt_config.dart';
 
 class SelfWorthAiHomePage extends StatefulWidget {
-  const SelfWorthAiHomePage({super.key});
+  const SelfWorthAiHomePage({super.key, this.initialTab = 0, this.initialEvent = ''});
+  final int initialTab;
+  final String initialEvent;
 
   @override
   State<SelfWorthAiHomePage> createState() => _SelfWorthAiHomePageState();
@@ -93,7 +95,8 @@ class _SelfWorthAiHomePageState extends State<SelfWorthAiHomePage> with TickerPr
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 8, vsync: this);
+    if (widget.initialEvent.isNotEmpty) _eventCtrl.text = widget.initialEvent;
+    _tab = TabController(length: 8, initialIndex: widget.initialTab.clamp(0, 7).toInt(), vsync: this);
     for (final source in _sources) {
       _sourceScores[source.name] = source.value;
     }

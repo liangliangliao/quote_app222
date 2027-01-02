@@ -195,6 +195,7 @@ const actionNetwork=(()=>{
   const all=index.byModule.get(id)
   const primary=all.find(o=>o.key===workPrimary(id))
   return title(entryName(id),id===64?'协调目标、计划和行动，结果由本人确认。':id<42?'左侧菜单':'发现之旅')+
+    (origRows(id).length?button('original:'+id,'查看原模块里的 '+origRows(id).length+' 项功能','net-apply'):'')+
     (primary?band('主入口',row(primary,primary.note)):'')+
     all.filter(o=>o!==primary).map(o=>row(o,o.note,o.key+' · '+o.family)).join('')
  }
@@ -268,6 +269,7 @@ const actionNetwork=(()=>{
   const family=[...index.families.keys()].indexOf(o.family)
   return `<section class="net-lead"><small>${esc(o.key)}　·　${esc(o.type)}</small><h3>${esc(name(o))}</h3>
    <p>${esc(o.skip)}</p>${canUse?button('use','为当前行动选用这项','net-apply'):reason?'<p class="net-hold">'+esc(reason)+'</p>':''}</section>`+
+   (origMatch(key)?button('page:'+origMatch(key).id,'原功能 · '+esc(origMatch(key).label),'net-apply'):'')+
    compare(o,peer)+connections(o)+`<div class="net-more">${button('m'+o.id,'同一模块 · '+esc(entryName(o.id)))}
     ${family<0?'':button('f'+family,'同类做法 · '+esc(o.family))}</div>`
  }
@@ -305,6 +307,8 @@ const actionNetwork=(()=>{
   if(!b||!layer?.open||!layer.contains(b))return
   const id=b.dataset.net
   if(id==='exit'){layer.close();return}
+  if(id.startsWith('original:')){layer.close();route('origModule:'+id.slice(9));return}
+  if(id.startsWith('page:')){layer.close();route('origOpen:'+id.slice(5));return}
   if(!screen)return
   if(id==='back'){if(trail.length)drawMap(trail.pop());return}
   if(id[0]==='@'&&index.nodes.has(id.slice(1))){

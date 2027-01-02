@@ -8,11 +8,13 @@ import 'second_thought_models.dart';
 import 'second_thought_prompt_config.dart';
 
 class SecondThoughtHomePage extends StatefulWidget {
+  final int initialTab;
   final String initialInput;
   final String initialScene;
 
   const SecondThoughtHomePage({
     super.key,
+    this.initialTab = 0,
     this.initialInput = '',
     this.initialScene = 'capture',
   });
@@ -283,6 +285,7 @@ class _SecondThoughtHomePageState extends State<SecondThoughtHomePage> {
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 10,
+      initialIndex: widget.initialTab.clamp(0, 9),
       child: Scaffold(
         appBar: AppBar(
           title: const Text('第二念 · 矛盾心理价值行动引擎'),

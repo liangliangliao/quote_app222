@@ -182,7 +182,7 @@ const goalPathways=(()=>{
   return o.name+' · '+o.title+' → '+(destination?.targetTitle||catalogue[o.to][0])
  }
  const localHint=t=>'<p class="muted slim">'+esc(t)+'</p>'
- const header=(g,o)=>contextBar(g)+(o.mode!=='host'&&workExact(o)&&workReady(g)?workOpButton(g,o):'')+'<p class="slim">'+esc(short(g.act.name,68))+'</p>'+
+ const header=(g,o)=>contextBar(g)+origByKey(o.key)+(o.mode!=='host'&&workExact(o)&&workReady(g)?workOpButton(g,o):'')+'<p class="slim">'+esc(short(g.act.name,68))+'</p>'+
   '<div class="line wrap">'+small(joinName(o),'gray')+'</div>'+localHint(o.note+'。'+o.skip+'。')
  const homeKey=k=>'pathV2'+(k?':'+k:'')
  const guard=g=>{
@@ -271,7 +271,7 @@ const goalPathways=(()=>{
   const m=catalogue[id]
   if(!m)return show('此处尚无可联动的功能',contextBar(g)+link('返回','close'))
   const rows=opList.filter(o=>o.id===id)
-  show(m[0],contextBar(g)+localHint(m[1]+'。'+m[2]+'。')+(id<64&&workReady(g)?workLabel(id):'')+rows.map(o=>choice(o.title,
+  show(m[0],contextBar(g)+localHint(m[1]+'。'+m[2]+'。')+origModuleBlock(id)+(id<64&&workReady(g)?workLabel(id):'')+rows.map(o=>choice(o.title,
    o.mode==='host'?workOpNote(o):o.ref&&!db.use?'知识参考已关闭':o.note,homeKey(o.key))).join('')+
    link('按当前情况找办法','pathV2'))
  }

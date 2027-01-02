@@ -12,7 +12,8 @@ const _changePurple = Color(0xFF6558C8);
 const _changeMint = Color(0xFFE9F7F2);
 
 class ChangePathPage extends StatefulWidget {
-  const ChangePathPage({super.key});
+  const ChangePathPage({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<ChangePathPage> createState() => _ChangePathPageState();
@@ -37,7 +38,7 @@ class _ChangePathPageState extends State<ChangePathPage> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 5, vsync: this);
+    _tabs = TabController(length: 5, initialIndex: widget.initialTab.clamp(0, 4).toInt(), vsync: this);
     _load();
   }
 

@@ -268,6 +268,19 @@ class CapabilityAdviceCatalog {
 
   // Keep the stable prefix identical between checkpoints. Encode the smaller
   // side of the availability set. The parser enforces it again after inference.
+  // This index contains only static labels and identifiers, never personal data.
+  static String originalDirectory(List<Document> pages) {
+    if (pages.isEmpty) return '';
+    final lines = StringBuffer(
+        '原功能索引。每行依次为页面ID、适用操作ID和页面名称。只在匹配时填 pageId，不能代替 operationId，不能拼接路由。没有合适子页面则留空。\n');
+    for (final p in pages) {
+      final keys = (p['keys'] as List).whereType<String>().join(',');
+      if (keys.isEmpty || p['full'] == true) continue;
+      lines.writeln("${p['id']} $keys ${p['label']}");
+    }
+    return lines.toString();
+  }
+
   String prompt({Iterable<String>? allowed}) {
     final live = _allowed(allowed);
     String scope = '当前暂无运行状态限制，先根据用户提供的信息判断，缺少关键条件时先询问。';
@@ -306,7 +319,7 @@ $scope
   /// Check the live set independently of the model and reserve current slots
   /// before possible ones even when a provider reverses the two categories.
   List<Document> parseRecommendations(dynamic input,
-      {Iterable<String>? allowed}) {
+      {Iterable<String>? allowed, List<Document> pages = const []}) {
     if (input is! List) return [];
     final live = _allowed(allowed);
     final output = <Document>[];
@@ -337,8 +350,15 @@ $scope
                 : alt;
         final common = _value(row, 'common');
         seen.add(id);
+        final pageId = _value(row, 'pageId', max: 100);
+        final validPage = pageId.isNotEmpty &&
+            pages.any((p) =>
+                p['id'] == pageId &&
+                p['full'] != true &&
+                (p['keys'] as List).contains(id));
         output.add({
           'operationId': id,
+          if (validPage) 'pageId': pageId,
           'alternativeId': alternative,
           'phase': phase,
           ...fields,
@@ -350,7 +370,8 @@ $scope
     return output;
   }
 
-  Document parseGuide(String raw, {Iterable<String>? allowed}) {
+  Document parseGuide(String raw,
+      {Iterable<String>? allowed, List<Document> pages = const []}) {
     final begin = raw.indexOf('{'), end = raw.lastIndexOf('}');
     if (begin < 0 || end <= begin)
       throw const FormatException('Invalid guide response');
@@ -359,8 +380,8 @@ $scope
       throw const FormatException('Invalid guide shape');
     final decision = _value(body, 'decision', max: 1000);
     if (decision.isEmpty) throw const FormatException('Missing decision');
-    final valid =
-        parseRecommendations(body['recommendations'], allowed: allowed);
+    final valid = parseRecommendations(body['recommendations'],
+        allowed: allowed, pages: pages);
     final question = _value(body, 'nextQuestion', max: 220);
     return {
       'decision': decision,
